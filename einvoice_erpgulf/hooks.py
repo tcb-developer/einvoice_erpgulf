@@ -134,12 +134,21 @@ doc_events = {
         "before_submit": [
             "einvoice_erpgulf.core.validation.validate_accredited_service_provider",
             "einvoice_erpgulf.countries.ae.transaction_types.validate_transaction_type_details",
+            "einvoice_erpgulf.core.credit_note_rate.warn_lower_credit_note_rates",
         ],
         "before_cancel": "einvoice_erpgulf.core.validation.block_cancel_if_reported",
+    },
+    # The customer's e-invoice details are checked before the order stage too.
+    "Quotation": {
+        "before_submit": "einvoice_erpgulf.core.validation.validate_customer_einvoice_details",
+    },
+    "Sales Order": {
+        "before_submit": "einvoice_erpgulf.core.validation.validate_customer_einvoice_details",
     },
     # Credit Note Journal Entry -> stand-alone credit note e-invoice (UAE, Marmin)
     "Journal Entry": {
         "validate": "einvoice_erpgulf.countries.ae.providers.marmin.journal_entry.validate",
+        "before_submit": "einvoice_erpgulf.countries.ae.providers.marmin.journal_entry.validate_vat_amount",
         "on_submit": "einvoice_erpgulf.countries.ae.providers.marmin.journal_entry.on_submit",
         "before_cancel": "einvoice_erpgulf.countries.ae.providers.marmin.journal_entry.before_cancel",
     },

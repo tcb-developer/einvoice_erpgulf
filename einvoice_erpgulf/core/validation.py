@@ -23,13 +23,34 @@ def block_cancel_if_reported(doc, method=None):
 
     # A send that is queued or running could still create the e-invoice.
     if doc.doctype == "Sales Invoice":
-        from einvoice_erpgulf.core.submit_sales import STATUS_QUEUED, is_send_in_progress
+        from einvoice_erpgulf.core.submit_sales import STATUS_QUEUED, _has_document_id, is_send_in_progress
         if einvoice == STATUS_QUEUED.lower() or is_send_in_progress(doc.name):
             frappe.throw(
                 _(
                     "The e-invoice for this invoice is being sent right now. "
                     "Wait a minute, reload the invoice and try again."
                 ),
+                title=_("Cancellation not allowed"),
+            )
+        # The last send got no clear answer (timeout, provider error), so the
+        # e-invoice may already exist at the provider. While an automatic
+        # retry is pending the invoice is still in transit (27 Nov 2026).
+        next_retry = doc.get("custom_einvoice_next_retry")
+        if (
+            next_retry
+            and einvoice == "not submitted"
+            and reporting not in ("failed", "rejected")
+            and not _has_document_id(doc.get("custom_document_id"))
+        ):
+            frappe.throw(
+                _(
+                    "The last attempt to send this invoice's e-invoice got no clear answer "
+                    "from the e-invoicing provider, so the e-invoice may already have been "
+                    "created there. It will be sent again automatically at {0}.<br><br>"
+                    "To finish now, use <b>E-Invoice &gt; Send Invoice</b>. If the provider "
+                    "then confirms the e-invoice, create a Credit Note instead of cancelling; "
+                    "if it rejects the invoice, you can cancel it."
+                ).format(frappe.utils.format_datetime(next_retry)),
                 title=_("Cancellation not allowed"),
             )
 
@@ -115,14 +136,88 @@ def get_address_required_fields():
         ("phone", _("Phone")),
     ]
 
+def _is_uae(country):
+    return (country or "").strip().lower() in ("united arab emirates", "uae")
+
+
+def customer_einvoice_problems(customer, address_name=None):
+    """What a customer still needs before its e-invoice can be sent, as a
+    list of (doctype, name, [missing labels]). Empty when nothing is missing.
+    Mirrors what the Marmin adapter needs for the buyer, so a document is
+    stopped on submit instead of failing later at Marmin."""
+    from einvoice_erpgulf.countries.ae.profile import emirate_code
+
+    problems = []
+    if not (frappe.db.get_value("Customer", customer, "custom_peppol_id") or "").strip():
+        problems.append(("Customer", customer, [_("PEPPOL ID (Participant ID)")]))
+
+    # Same address the adapter sends: the document's, else Customer Primary Address.
+    address_name = address_name or frappe.db.get_value("Customer", customer, "customer_primary_address")
+    if not address_name:
+        problems.append(("Customer", customer, [_("Address (select one on the document or set a Customer Primary Address)")]))
+        return problems
+
+    address = frappe.get_doc("Address", address_name)
+    missing = [label for field, label in get_address_required_fields() if not (address.get(field) or "").strip()]
+    if _is_uae(address.country):
+        emirate = (address.get("emirate") or "").strip()
+        if not emirate:
+            missing.append(_("Emirate"))
+        elif not emirate_code(emirate):
+            missing.append(_("Emirate (\"{0}\" is not a UAE emirate)").format(emirate))
+    elif (address.country or "").strip() and not (
+        (address.get("state") or address.get("custom_governorate") or "").strip()
+    ):
+        # Outside the UAE the e-invoice needs the region instead.
+        missing.append(_("State/Province/Area"))
+    if missing:
+        problems.append(("Address", address.name, missing))
+    return problems
+
+
+def _document_customer(doc):
+    """(customer, address) of a selling document, or (None, None)."""
+    if doc.doctype == "Quotation":
+        if doc.get("quotation_to") != "Customer":
+            return None, None  # a Lead or Prospect has no customer record yet
+        return doc.get("party_name"), doc.get("customer_address")
+    return doc.get("customer"), doc.get("customer_address")
+
+
+def validate_customer_einvoice_details(doc, method=None):
+    """before_submit on Sales Invoice, Quotation and Sales Order: stop the
+    document while the customer lacks what its e-invoice needs (27 Nov 2026
+    meeting). Only for companies with e-invoicing switched on."""
+    if not frappe.db.get_value("Company", doc.company, "custom_einvoice_enabled"):
+        return
+    customer, address_name = _document_customer(doc)
+    if not customer:
+        return
+    problems = customer_einvoice_problems(customer, address_name)
+    if not problems:
+        return
+    blocks = "".join(
+        "<p><b>{0} {1}</b><br>&bull; {2}</p>".format(
+            _(dt), frappe.utils.get_link_to_form(dt, name), "<br>&bull; ".join(labels)
+        )
+        for dt, name, labels in problems
+    )
+    frappe.throw(
+        _(
+            "This {0} cannot be submitted because customer {1} is missing details "
+            "needed for its e-invoice. Fill these in, then submit again:{2}"
+        ).format(_(doc.doctype), frappe.bold(customer), blocks),
+        title=_("E-Invoice details missing"),
+    )
+
+
 def validate_party_address(doc):
     """Customer (Sales) / Supplier (Purchase) address must have every field
-    e-invoicing needs. Lists all missing fields in one message."""
+    e-invoicing needs. Lists all missing fields in one message. Sales
+    Invoices are checked by validate_customer_einvoice_details instead."""
     if doc.doctype == "Sales Invoice":
-        party_type, party = "Customer", doc.customer
-        address_name = doc.get("customer_address") or frappe.db.get_value(
-            "Customer", party, "customer_primary_address"
-        )
+        validate_customer_einvoice_details(doc)
+        return
     else:
         party_type, party = "Supplier", doc.supplier
         address_name = doc.get("supplier_address") or frappe.db.get_value(

@@ -138,6 +138,76 @@ def amounts(doc, customer=None):
     return gross, vat, flt(gross - vat, 2)
 
 
+# UAE standard VAT rate, used when the entry's VAT account has no Tax Rate
+# (Finance's "Vat Output Tax Account - NCS" has none).
+STANDARD_VAT_RATE = 5.0
+VAT_TOLERANCE = 0.01
+
+
+def _vat_rate(doc):
+    """(rate, from_account): the Tax Rate of the entry's VAT account, or the
+    UAE standard rate when the account has none (or several differ)."""
+    tax_accounts = _tax_accounts(doc)
+    rates = {
+        flt(rate)
+        for rate in frappe.get_all(
+            "Account", filters={"name": ["in", list(tax_accounts)]}, pluck="tax_rate"
+        )
+        if flt(rate) > 0
+    } if tax_accounts else set()
+    if len(rates) == 1:
+        return rates.pop(), True
+    return STANDARD_VAT_RATE, False
+
+
+def vat_mismatch(doc):
+    """None when the entry's VAT matches its amount, else a dict with the
+    figures. Only entries with a VAT line are checked."""
+    customer = _single_customer(doc)
+    if not customer:
+        return None
+    _gross, vat, net = amounts(doc, customer)
+    if not vat:
+        return None
+    rate, from_account = _vat_rate(doc)
+    expected = flt(net * rate / 100, 2)
+    # Rounded before comparing: 16.66 vs 16.67 is 0.0100000001 in floats.
+    if flt(abs(flt(vat, 2) - expected), 2) <= VAT_TOLERANCE:
+        return None
+    return frappe._dict(net=net, vat=flt(vat, 2), rate=rate, expected=expected, from_account=from_account)
+
+
+def vat_mismatch_message(doc, m):
+    currency = frappe.get_cached_value("Company", doc.company, "default_currency")
+    fmt = lambda v: frappe.utils.fmt_money(v, currency=currency)  # noqa: E731
+    rate_note = (
+        _("tax rate of the VAT account")
+        if m.from_account
+        else _("UAE standard rate; the VAT account has no Tax Rate set")
+    )
+    return _(
+        "The VAT on this Credit Note does not match its amount, so it cannot be "
+        "submitted or sent for e-invoicing.<br><br>"
+        "<table class='table table-bordered' style='width:auto'>"
+        "<tr><td>Amount before VAT</td><td class='text-right'>{0}</td></tr>"
+        "<tr><td>VAT rate ({1})</td><td class='text-right'>{2}%</td></tr>"
+        "<tr><td>Correct VAT</td><td class='text-right'><b>{3}</b></td></tr>"
+        "<tr><td>VAT entered</td><td class='text-right'><b>{4}</b></td></tr>"
+        "</table>"
+        "Correct the VAT line (or the amount) in Accounting Entries, then submit again."
+    ).format(fmt(m.net), rate_note, "{0:g}".format(flt(m.rate, 2)), fmt(m.expected), fmt(m.vat))
+
+
+def validate_vat_amount(doc, method=None):
+    """before_submit: block a Credit Note entry whose VAT is not the VAT
+    rate x amount before VAT (Finance, 27 Nov 2026)."""
+    if not applies(doc):
+        return
+    m = vat_mismatch(doc)
+    if m:
+        frappe.throw(vat_mismatch_message(doc, m), title=_("VAT amount does not match"))
+
+
 def default_vat_category(doc):
     customer = _single_customer(doc)
     if not customer:
@@ -263,6 +333,16 @@ def _send(name, interactive):
         return {"result": "already_sent"}
 
     attempts = cint(doc.get("custom_einvoice_send_attempts")) + 1
+
+    # Entries submitted before the VAT check existed: never send a wrong VAT.
+    mismatch = vat_mismatch(doc)
+    if mismatch:
+        message = vat_mismatch_message(doc, mismatch)
+        _record_failure(doc, attempts - 1, frappe.utils.strip_html(message))
+        if interactive:
+            frappe.throw(message, title=_("VAT amount does not match"))
+        return {"result": "failed", "message": "vat_mismatch"}
+
     try:
         from einvoice_erpgulf.core.provider_settings import get_active_provider_settings
         from einvoice_erpgulf.core.registry import get_adapter
