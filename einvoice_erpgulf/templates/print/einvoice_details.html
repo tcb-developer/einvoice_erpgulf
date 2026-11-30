@@ -1,0 +1,29 @@
+{#- E-invoice details printed just above BILL FROM, as plain "label : value" lines in
+    the same style as the Invoice No. / Date lines (class doc-info). No heading,
+    no border. Rendered by countries/ae/print_details.py einvoice_details_html(doc). -#}
+<table style="width: 100%" class="einv-details">
+    <tbody>
+        <tr>
+            <td>
+                <table class="doc-info">
+                    <tbody>
+                        <tr><td><span>E-Invoice UUID</span></td><td>:</td><td><strong>{{ e.uuid }}</strong></td></tr>
+                        <tr><td><span>E-Invoice Status</span></td><td>:</td><td><strong>{{ e.status }}</strong></td></tr>
+                        <tr><td><span>Invoice Type</span></td><td>:</td><td><strong>{{ e.invoice_type_code }} - {{ e.invoice_type }}</strong></td></tr>
+                        <tr><td><span>Transaction Type</span></td><td>:</td><td><strong>{{ e.transaction_type }}</strong></td></tr>
+                    </tbody>
+                </table>
+            </td>
+            <td>
+                <table class="doc-info">
+                    <tbody>
+                        <tr><td><span>Supplier TIN</span></td><td>:</td><td><strong>{{ e.supplier_tin }}</strong></td></tr>
+                        <tr><td><span>Supplier Peppol ID</span></td><td>:</td><td><strong>{{ e.supplier_peppol }}</strong></td></tr>
+                        <tr><td><span>Buyer TIN</span></td><td>:</td><td><strong>{{ e.buyer_tin }}</strong></td></tr>
+                        <tr><td><span>Buyer Peppol ID</span></td><td>:</td><td><strong>{{ e.buyer_peppol }}</strong></td></tr>
+                    </tbody>
+                </table>
+            </td>
+        </tr>
+    </tbody>
+</table>
