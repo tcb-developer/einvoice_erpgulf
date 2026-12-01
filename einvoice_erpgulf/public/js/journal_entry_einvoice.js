@@ -200,6 +200,23 @@ async function einv_je_ledger_from_item(frm) {
     frappe.show_alert({ message, indicator: "blue" });
 }
 
+// Clearing Select Item clears the ledger it had put in (its mapped ledger):
+// those rows keep their amounts and party, only the Account is emptied.
+async function einv_je_clear_item_ledger(frm, previous_item) {
+    if (!einv_je_is_credit_note(frm) || frm.doc.docstatus !== 0 || !previous_item) return;
+    const mapping = await einv_je_load_ledger_items(frm);
+    const ledger = Object.keys(mapping).find((l) => mapping[l] === previous_item);
+    if (!ledger) return;
+    const rows = (frm.doc.accounts || []).filter((r) => r.account === ledger);
+    for (const row of rows) {
+        await frappe.model.set_value(row.doctype, row.name, "account", "");
+    }
+    if (rows.length) {
+        frm.refresh_field("accounts");
+        frappe.show_alert({ message: __("Ledger {0} cleared with Select Item", [ledger]), indicator: "blue" });
+    }
+}
+
 frappe.ui.form.on("Journal Entry", {
     setup(frm) {
         // Select Item is usually chosen first (the section sits above the
@@ -231,6 +248,7 @@ frappe.ui.form.on("Journal Entry", {
     refresh: (frm) => {
         einv_je_refresh(frm);
         einv_je_load_ledger_items(frm);
+        frm.einv_je_item = frm.doc.custom_einvoice_item || "";
     },
     voucher_type: einv_je_refresh,
     company: (frm) => {
@@ -238,7 +256,13 @@ frappe.ui.form.on("Journal Entry", {
         einv_je_load_ledger_items(frm);
     },
     custom_einvoice_item: async (frm) => {
-        await einv_je_ledger_from_item(frm);
+        const previous = frm.einv_je_item || "";
+        frm.einv_je_item = frm.doc.custom_einvoice_item || "";
+        if (frm.doc.custom_einvoice_item) {
+            await einv_je_ledger_from_item(frm);
+        } else {
+            await einv_je_clear_item_ledger(frm, previous);
+        }
         einv_je_preview(frm);
     },
     custom_vat_category: einv_je_preview,
