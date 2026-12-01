@@ -601,17 +601,18 @@ def _percent(value):
 
 
 def einvoice_line_vat(doc, row, value=0):
-	"""The VAT% cell: the format's own value, and under it the line's Tax
-	Category on the e-invoice (e.g. "S - 5%"). row is the item row (Sales
-	Invoice) or None (Journal Entry)."""
+	"""The VAT% cell: with an e-invoice, only the line's Tax Category on the
+	e-invoice (e.g. "S - 5%"; the format's own "5.0" was dropped on Finance's
+	request, 01 Dec 2026); without one, the format's own value. row is the
+	item row (Sales Invoice) or None (Journal Entry)."""
 	try:
 		view = einvoice_document_view(doc)
 		# A Credit Note Journal Entry is reported as one line.
 		position = 0 if doc.doctype == "Journal Entry" else cint((row or {}).get("idx")) - 1
 		if view and 0 <= position < len(view.lines):
 			line = view.lines[position]
-			return '{0}<br><span style="white-space: nowrap;">{1} - {2}</span>'.format(
-				escape_html(str(value)), escape_html(line.code), _percent(line.percent)
+			return '<span style="white-space: nowrap;">{0} - {1}</span>'.format(
+				escape_html(line.code), _percent(line.percent)
 			)
 	except Exception:
 		frappe.log_error(title="E-invoice print: line VAT")
