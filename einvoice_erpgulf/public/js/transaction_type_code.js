@@ -1,7 +1,8 @@
 // Sales Invoice: show the Transaction Type Code (Marmin profile_execution_id)
 // live while Transaction Types are picked. The server sets the same value on
-// save (countries/ae/transaction_types.py), so this is display only. On
-// submit the user confirms the code (before_submit pop-up).
+// save (countries/ae/transaction_types.py), so this is display only. A new
+// invoice starts with the customer's Transaction Types. On submit the user
+// confirms the code (before_submit pop-up).
 (() => {
     const TABLE = "custom_einvoice_transaction_types";
     const CODE = "custom_einvoice_transaction_type_code";
@@ -84,8 +85,29 @@
         });
     };
 
+    // A new invoice starts with the customer's Transaction Types (Customer >
+    // E-Invoice Transaction Types, e.g. Deemed Supply for a Gifts & Promotions
+    // customer). The server does the same on save for invoices made from a
+    // Delivery Note or Sales Order.
+    const customer_types = async (frm, replace) => {
+        if (!frm.is_new() || !frm.doc.customer || !frm.fields_dict[TABLE]) return;
+        if (!replace && (frm.doc[TABLE] || []).length) return;
+        const names = await frappe.xcall(
+            "einvoice_erpgulf.countries.ae.transaction_types.get_customer_transaction_types",
+            { customer: frm.doc.customer }
+        );
+        frm.clear_table(TABLE);
+        (names || []).forEach((name) => frm.add_child(TABLE, { transaction_type: name }));
+        frm.refresh_field(TABLE);
+        await show_code(frm);
+    };
+
     frappe.ui.form.on("Sales Invoice", {
-        refresh: show_code,
+        refresh: async (frm) => {
+            await customer_types(frm, false);
+            await show_code(frm);
+        },
+        customer: (frm) => customer_types(frm, true),
         [TABLE]: show_code,
         [OLD]: show_code,
         before_submit: confirm_code,

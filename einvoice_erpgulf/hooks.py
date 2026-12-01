@@ -151,6 +151,8 @@ doc_events = {
         "validate": "einvoice_erpgulf.core.validation.validate_company_provider",
     },
     "Sales Invoice": {
+        # A new invoice without Transaction Types takes the customer's.
+        "before_validate": "einvoice_erpgulf.countries.ae.transaction_types.apply_customer_transaction_types",
         "validate": "einvoice_erpgulf.countries.ae.transaction_types.set_transaction_type_code",
         "on_submit": "einvoice_erpgulf.core.submit_sales.generate_and_send_einvoice",
         "before_submit": [

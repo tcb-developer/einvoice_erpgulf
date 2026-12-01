@@ -48,6 +48,39 @@ def selected_positions(doc):
 	return set(frappe.get_all(DOCTYPE, filters={"name": ["in", list(names)]}, pluck="position"))
 
 
+def customer_transaction_types(customer):
+	"""Transaction Types set on the Customer, in their order."""
+	if not customer or not frappe.get_meta("Customer").has_field(TABLE_FIELD):
+		return []
+	return frappe.get_all(
+		"E-Invoice Transaction Type Item",
+		filters={"parenttype": "Customer", "parent": customer, "parentfield": TABLE_FIELD},
+		pluck="transaction_type",
+		order_by="idx asc",
+		parent_doctype="Customer",
+	)
+
+
+@frappe.whitelist()
+def get_customer_transaction_types(customer):
+	"""For the Sales Invoice form: the types a new invoice of this customer starts with."""
+	if not customer or not frappe.has_permission("Customer", "read", customer):
+		return []
+	return customer_transaction_types(customer)
+
+
+def apply_customer_transaction_types(doc, method=None):
+	"""Sales Invoice before_validate: a new invoice with no Transaction Types
+	picked takes the customer's (e.g. Deemed Supply for a Gifts & Promotions
+	customer; Finance, 01 Dec 2026). Covers invoices made from a Delivery Note
+	or Sales Order, where the form never sees the customer being chosen.
+	Types already picked, and saved invoices, are left as they are."""
+	if not doc.is_new() or not doc.meta.has_field(TABLE_FIELD) or doc.get(TABLE_FIELD):
+		return
+	for name in customer_transaction_types(doc.get("customer")):
+		doc.append(TABLE_FIELD, {"transaction_type": name})
+
+
 def set_transaction_type_code(doc, method=None):
 	"""Sales Invoice validate: store the code the e-invoice will carry, so the
 	form shows it (the form also updates it live while types are picked)."""
