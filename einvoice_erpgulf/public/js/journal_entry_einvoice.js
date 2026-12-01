@@ -134,11 +134,50 @@ function einv_je_preview_html(p) {
     );
 }
 
+// Select Item options mapped to a ledger (Item > Credit Note Ledger; Finance
+// point 6, 01 Dec 2026): {ledger: item} of the company, loaded once per company.
+const einv_je_ledger_items = {};
+
+async function einv_je_load_ledger_items(frm) {
+    const company = frm.doc.company;
+    if (!company) return {};
+    if (!einv_je_ledger_items[company]) {
+        einv_je_ledger_items[company] = await frappe.xcall(
+            "einvoice_erpgulf.countries.ae.providers.marmin.credit_note_items.get_ledger_items",
+            { company }
+        );
+    }
+    return einv_je_ledger_items[company] || {};
+}
+
+// A mapped ledger in the Accounting Entries sets Select Item to its item.
+async function einv_je_item_from_ledger(frm) {
+    if (!einv_je_is_credit_note(frm) || frm.doc.docstatus !== 0 || !frm.get_field("custom_einvoice_item")) return;
+    const mapping = await einv_je_load_ledger_items(frm);
+    const items = [...new Set((frm.doc.accounts || []).map((r) => mapping[r.account]).filter(Boolean))];
+    if (items.length === 1 && frm.doc.custom_einvoice_item !== items[0]) {
+        await frm.set_value("custom_einvoice_item", items[0]);
+        frappe.show_alert({ message: __("Select Item set to {0}", [items[0]]), indicator: "blue" });
+    }
+}
+
 frappe.ui.form.on("Journal Entry", {
     setup(frm) {
-        frm.set_query("custom_einvoice_item", () => ({
-            filters: { is_stock_item: 0, disabled: 0, item_group: "Credit Note Services" },
-        }));
+        // Only the options that fit the entry: the item of its mapped ledger,
+        // or, without one, the items that have no ledger of their own.
+        frm.set_query("custom_einvoice_item", () => {
+            const filters = { is_stock_item: 0, disabled: 0, item_group: "Credit Note Services" };
+            const mapping = einv_je_ledger_items[frm.doc.company];
+            if (mapping) {
+                const own = [...new Set((frm.doc.accounts || []).map((r) => mapping[r.account]).filter(Boolean))];
+                if (own.length) {
+                    filters.name = ["in", own];
+                } else if (Object.keys(mapping).length) {
+                    filters.name = ["not in", Object.values(mapping)];
+                }
+            }
+            return { filters };
+        });
         if (!window.einv_je_listener_added) {
             window.einv_je_listener_added = true;
             frappe.realtime.on("einvoice_send_finished", (data) => {
@@ -150,9 +189,15 @@ frappe.ui.form.on("Journal Entry", {
             });
         }
     },
-    refresh: einv_je_refresh,
+    refresh: (frm) => {
+        einv_je_refresh(frm);
+        einv_je_load_ledger_items(frm);
+    },
     voucher_type: einv_je_refresh,
-    company: einv_je_refresh,
+    company: (frm) => {
+        einv_je_refresh(frm);
+        einv_je_load_ledger_items(frm);
+    },
     custom_einvoice_item: einv_je_preview,
     custom_vat_category: einv_je_preview,
 });
@@ -161,6 +206,10 @@ frappe.ui.form.on("Journal Entry Account", {
     debit_in_account_currency: (frm) => einv_je_is_credit_note(frm) && einv_je_preview(frm),
     credit_in_account_currency: (frm) => einv_je_is_credit_note(frm) && einv_je_preview(frm),
     party: (frm) => einv_je_is_credit_note(frm) && einv_je_preview(frm),
-    account: (frm) => einv_je_is_credit_note(frm) && einv_je_preview(frm),
+    account: async (frm) => {
+        if (!einv_je_is_credit_note(frm)) return;
+        await einv_je_item_from_ledger(frm);
+        einv_je_preview(frm);
+    },
     accounts_remove: (frm) => einv_je_is_credit_note(frm) && einv_je_preview(frm),
 });

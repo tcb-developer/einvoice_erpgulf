@@ -222,6 +222,10 @@ def validate(doc, method=None):
         return
     if not doc.get("custom_vat_category"):
         doc.custom_vat_category = default_vat_category(doc)
+    # Finance point 6 (01 Dec 2026): a mapped ledger picks its Select Item.
+    from einvoice_erpgulf.countries.ae.providers.marmin.credit_note_items import fill_select_item
+
+    fill_select_item(doc)
     _check_item(doc)
     # Shown once on save, not on every field change; saving is not blocked.
     customers = _customers(doc)

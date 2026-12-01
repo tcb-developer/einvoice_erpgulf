@@ -73,6 +73,9 @@ def after_migrate():
 		from einvoice_erpgulf.countries.ae.providers.marmin.journal_entry import ensure_item_group
 
 		ensure_item_group()
+		from einvoice_erpgulf.countries.ae.providers.marmin.credit_note_items import ensure_credit_note_items
+
+		ensure_credit_note_items()
 
 
 after_install = after_migrate

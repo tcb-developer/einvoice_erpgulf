@@ -172,9 +172,17 @@ doc_events = {
     # Credit Note Journal Entry -> stand-alone credit note e-invoice (UAE, Marmin)
     "Journal Entry": {
         "validate": "einvoice_erpgulf.countries.ae.providers.marmin.journal_entry.validate",
-        "before_submit": "einvoice_erpgulf.countries.ae.providers.marmin.journal_entry.validate_vat_amount",
+        "before_submit": [
+            "einvoice_erpgulf.countries.ae.providers.marmin.journal_entry.validate_vat_amount",
+            # Select Item and its mapped ledger must agree (Finance point 6).
+            "einvoice_erpgulf.countries.ae.providers.marmin.credit_note_items.validate_item_ledger",
+        ],
         "on_submit": "einvoice_erpgulf.countries.ae.providers.marmin.journal_entry.on_submit",
         "before_cancel": "einvoice_erpgulf.countries.ae.providers.marmin.journal_entry.before_cancel",
+    },
+    # Credit Note Ledger of a Credit Note Services item: one-to-one with the item.
+    "Item": {
+        "validate": "einvoice_erpgulf.countries.ae.providers.marmin.credit_note_items.validate_item",
     },
     "Purchase Invoice": {
         "on_submit": "einvoice_erpgulf.core.send_purchase.generate_and_send_einvoice",
