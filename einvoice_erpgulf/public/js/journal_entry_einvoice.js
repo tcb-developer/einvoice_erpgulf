@@ -150,7 +150,8 @@ async function einv_je_load_ledger_items(frm) {
     return einv_je_ledger_items[company] || {};
 }
 
-// A mapped ledger in the Accounting Entries sets Select Item to its item.
+// A mapped ledger in the Accounting Entries sets Select Item to its item
+// (and Select Item sets its ledger, see einv_je_ledger_from_item).
 async function einv_je_item_from_ledger(frm) {
     if (!einv_je_is_credit_note(frm) || frm.doc.docstatus !== 0 || !frm.get_field("custom_einvoice_item")) return;
     const mapping = await einv_je_load_ledger_items(frm);
@@ -159,6 +160,44 @@ async function einv_je_item_from_ledger(frm) {
         await frm.set_value("custom_einvoice_item", items[0]);
         frappe.show_alert({ message: __("Select Item set to {0}", [items[0]]), indicator: "blue" });
     }
+}
+
+// Select Item sets or changes its ledger (the other direction of
+// einv_je_item_from_ledger): the ledger is already there -> nothing; a row on
+// another item's mapped ledger -> that row takes this ledger; otherwise the
+// first row without an account, or a new row, gets it. Amounts, the customer
+// row and VAT rows are never touched.
+async function einv_je_ledger_from_item(frm) {
+    if (!einv_je_is_credit_note(frm) || frm.doc.docstatus !== 0 || !frm.doc.custom_einvoice_item) return;
+    const mapping = await einv_je_load_ledger_items(frm);
+    const item = frm.doc.custom_einvoice_item;
+    const ledger = Object.keys(mapping).find((l) => mapping[l] === item);
+    const rows = frm.doc.accounts || [];
+    const mapped_rows = rows.filter((r) => mapping[r.account] && mapping[r.account] !== item);
+    if (!ledger) {
+        if (mapped_rows.length) {
+            frappe.show_alert({
+                message: __("Ledger {0} goes with Select Item {1}; change the ledger or the item.", [
+                    mapped_rows[0].account,
+                    mapping[mapped_rows[0].account],
+                ]),
+                indicator: "orange",
+            });
+        }
+        return;
+    }
+    if (rows.some((r) => r.account === ledger)) return;
+    let row = mapped_rows[0] || rows.find((r) => !r.account);
+    let message;
+    if (mapped_rows[0]) {
+        message = __("Ledger changed from {0} to {1} for {2}", [row.account, ledger, item]);
+    } else {
+        row = row || frm.add_child("accounts");
+        message = __("Ledger {0} added for {1}", [ledger, item]);
+    }
+    await frappe.model.set_value(row.doctype, row.name, "account", ledger);
+    frm.refresh_field("accounts");
+    frappe.show_alert({ message, indicator: "blue" });
 }
 
 frappe.ui.form.on("Journal Entry", {
@@ -198,7 +237,10 @@ frappe.ui.form.on("Journal Entry", {
         einv_je_refresh(frm);
         einv_je_load_ledger_items(frm);
     },
-    custom_einvoice_item: einv_je_preview,
+    custom_einvoice_item: async (frm) => {
+        await einv_je_ledger_from_item(frm);
+        einv_je_preview(frm);
+    },
     custom_vat_category: einv_je_preview,
 });
 
