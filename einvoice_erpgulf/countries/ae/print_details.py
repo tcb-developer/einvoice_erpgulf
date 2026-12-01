@@ -12,6 +12,8 @@ Print formats call these through the jinja hook:
     {{ einvoice_party_lines(doc, "buyer") }}        Registration lines under BILL TO
     {{ einvoice_line_vat(doc, row, value) }}        VAT% cell plus the line's e-invoice Tax Category
     {{ einvoice_vat_summary_html(doc) }}            VAT breakdown and e-invoice totals, under the items
+    {{ einvoice_vat_summary_rows(doc, 5, 3) }}      the same as the last rows of the items table's tfoot,
+                                                     lined up with its columns
 
 The e-invoice values come from the JSON sent to Marmin (attached to the
 document when it was sent), else from the same payload builder, so the print
@@ -38,6 +40,7 @@ from einvoice_erpgulf.countries.ae.profile import (
 
 TEMPLATE = "einvoice_erpgulf/templates/print/einvoice_details.html"
 SUMMARY_TEMPLATE = "einvoice_erpgulf/templates/print/einvoice_vat_summary.html"
+SUMMARY_ROWS_TEMPLATE = "einvoice_erpgulf/templates/print/einvoice_vat_summary_rows.html"
 PAYLOAD_FILE = "{0}_marmin_payload.json"
 
 # UNCL 4461 names of the payment means codes Marmin accepts.
@@ -591,4 +594,45 @@ def einvoice_vat_summary_html(doc):
 		)
 	except Exception:
 		frappe.log_error(title="E-invoice print: VAT summary")
+		return ""
+
+
+def einvoice_vat_summary_rows(doc, left_cols=5, label_cols=3):
+	"""The VAT breakdown and the e-invoice totals as rows for the end of the
+	items table's tfoot: the VAT Category table across the first left_cols
+	columns, the e-invoice totals from the next column (Gross Amount), their
+	labels over label_cols columns and the amounts in the last column (Net
+	Amount). Empty without an e-invoice."""
+	try:
+		view = einvoice_document_view(doc)
+		if not view or not view.breakdown:
+			return ""
+		t = view.totals
+		totals = [("Items Net Total", t.line_total, False)]
+		if t.charge_total:
+			totals.append(("Charges", t.charge_total, False))
+		totals += [
+			("Total Non-taxable Amount", t.non_taxable, False),
+			("Total Taxable Amount", t.taxable, False),
+			("Total Excluding VAT", t.excluding, False),
+			("Total VAT Amount", t.tax, False),
+			("Total Including VAT", t.including, True),
+		]
+
+		def money(value):
+			return fmt_money(value, precision=2, currency=view.currency)
+
+		return frappe.render_template(
+			SUMMARY_ROWS_TEMPLATE,
+			{
+				"v": view,
+				"totals": totals,
+				"money": money,
+				"percent": _percent,
+				"left_cols": cint(left_cols),
+				"label_cols": cint(label_cols),
+			},
+		)
+	except Exception:
+		frappe.log_error(title="E-invoice print: VAT summary rows")
 		return ""

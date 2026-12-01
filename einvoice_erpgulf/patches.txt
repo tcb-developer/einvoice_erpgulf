@@ -6,3 +6,4 @@
 # Patches added in this section will be executed after doctypes are migrated
 einvoice_erpgulf.patches.einvoice_print_formats
 einvoice_erpgulf.patches.einvoice_print_formats_marmin_fields
+einvoice_erpgulf.patches.einvoice_print_formats_summary_in_items

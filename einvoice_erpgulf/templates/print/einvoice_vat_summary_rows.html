@@ -1,0 +1,39 @@
+{#- The VAT breakdown and the e-invoice totals as the last rows of the items table's
+    tfoot, so they line up with its columns: the VAT Category table fills the first
+    {{ left_cols }} columns (up to Gross Amount) and the e-invoice totals start at the
+    Gross Amount column, their amounts in the Net Amount column. Rendered by
+    countries/ae/print_details.py einvoice_vat_summary_rows(doc, left_cols, label_cols). -#}
+<tr class="einv-vat-summary-gap">
+    <td colspan="{{ left_cols + label_cols + 1 }}" style="border: none !important; padding: 0 !important; height: 8px;"></td>
+</tr>
+<tr>
+    <td colspan="{{ left_cols }}" rowspan="{{ totals | length + 1 }}" style="border: none !important; padding: 0 8px 0 0 !important; vertical-align: top; font-weight: normal;">
+        <table class="table-doc" style="width: 100%; height: auto;">
+            <thead>
+                <tr>
+                    <th class="text-left">VAT Category</th>
+                    <th class="text-right">Taxable Amount</th>
+                    <th class="text-center">VAT Rate</th>
+                    <th class="text-right">VAT Amount</th>
+                </tr>
+            </thead>
+            <tbody>
+                {%- for g in v.breakdown %}
+                <tr>
+                    <td>{{ g.name }} ({{ g.code }})</td>
+                    <td class="text-right">{{ money(g.taxable) }}</td>
+                    <td class="text-center">{{ percent(g.percent) }}</td>
+                    <td class="text-right">{{ money(g.vat) }}</td>
+                </tr>
+                {%- endfor %}
+            </tbody>
+        </table>
+    </td>
+    <td colspan="{{ label_cols + 1 }}" class="text-left" style="background-color: #f9f9f9;">E-Invoice Totals ({{ v.currency }})</td>
+</tr>
+{%- for label, value, strong in totals %}
+<tr style="font-weight: {{ 'bold' if strong else 'normal' }};">
+    <td colspan="{{ label_cols }}" class="text-left">{{ label }}</td>
+    <td class="text-right">{{ money(value) }}</td>
+</tr>
+{%- endfor %}
