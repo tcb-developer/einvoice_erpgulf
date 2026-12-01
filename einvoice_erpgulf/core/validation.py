@@ -169,6 +169,72 @@ def _is_uae(country):
     return (country or "").strip().lower() in ("united arab emirates", "uae")
 
 
+DEEMED_SUPPLY_ENDPOINT_ID = "9900000097"
+TRADE_LICENSE = "Commercial/Trade license"
+
+
+def _endpoint_digits(value):
+    """'0235:9900000098' or ' 9900000098 ' -> '9900000098'."""
+    return (value or "").strip().rpartition(":")[2].strip()
+
+
+def is_tin_endpoint(value):
+    """UAE TIN Peppol ID: 10 digits starting with 1 (customer on Peppol)."""
+    value = _endpoint_digits(value)
+    return len(value) == 10 and value.isdigit() and value.startswith("1")
+
+
+def has_trn(tax_id):
+    """A UAE TRN: 15 digits starting with 1."""
+    digits = "".join(c for c in (tax_id or "") if c.isdigit())
+    return len(digits) == 15 and digits.startswith("1")
+
+
+def customer_identifier_missing(customer, endpoint_id):
+    """Buyer identifiers a UAE customer whose Peppol ID is not a TIN still
+    lacks, as labels for the pop-up; [] when nothing is missing or no check
+    applies (Peppol ID empty or a TIN, export endpoint, B2C customer).
+
+    - 9900000097 (deemed supply): the customer's TRN only. PINT AE ibr-135-ae
+      needs the buyer TRN for a non-TIN endpoint (exports excepted); Marmin
+      approved it without a licence and rejected it without a TRN (sandbox,
+      01 Dec 2026).
+    - 9900000098 and any other non-TIN endpoint: TRN and the trade licence
+      (type, number, authority), as in the MoF examples and ibr-101-ae.
+    An empty identifier type counts as Commercial/Trade license.
+    customer is a Customer document or dict."""
+    from einvoice_erpgulf.countries.ae.transaction_types import EXPORT_ENDPOINT_ID
+
+    endpoint_id = _endpoint_digits(endpoint_id)
+    if (
+        not endpoint_id
+        or is_tin_endpoint(endpoint_id)
+        or endpoint_id == EXPORT_ENDPOINT_ID
+        or customer.get("custom_is_b2c_customer")
+    ):
+        return []
+
+    missing = []
+    if endpoint_id != DEEMED_SUPPLY_ENDPOINT_ID:
+        id_type = (customer.get("custom_legal_registration_identifier_type") or "").strip()
+        number = (customer.get("custom_trade_license_number") or customer.get("trade_licence_no") or "").strip()
+        authority = (customer.get("custom_legal_registration_authority") or "").strip()
+        if id_type and id_type != TRADE_LICENSE:
+            missing.append(_("Legal Registration Identifier Type: select 'Commercial/Trade license' or leave it empty"))
+        if not number:
+            missing.append(_("Trade License Number"))
+        if not authority:
+            missing.append(
+                _(
+                    "Legal Registration Authority: the body that issued the licence, "
+                    "e.g. Dubai Department of Economy and Tourism"
+                )
+            )
+    if not has_trn(customer.get("tax_id")):
+        missing.append(_("Tax ID (Tax tab): the customer's 15-digit TRN"))
+    return missing
+
+
 def customer_einvoice_problems(customer, address_name=None, export=False):
     """What a customer still needs before its e-invoice can be sent, as a
     list of (doctype, name, [missing labels]). Empty when nothing is missing.
@@ -178,7 +244,8 @@ def customer_einvoice_problems(customer, address_name=None, export=False):
     from einvoice_erpgulf.countries.ae.profile import emirate_code
 
     problems = []
-    if not export and not (frappe.db.get_value("Customer", customer, "custom_peppol_id") or "").strip():
+    peppol_id = (frappe.db.get_value("Customer", customer, "custom_peppol_id") or "").strip()
+    if not export and not peppol_id:
         problems.append(("Customer", customer, [_("PEPPOL ID (Participant ID)")]))
 
     # Same address the adapter sends: the document's, else Customer Primary Address.
@@ -188,6 +255,12 @@ def customer_einvoice_problems(customer, address_name=None, export=False):
         return problems
 
     address = frappe.get_doc("Address", address_name)
+    if not export and _is_uae(address.country):
+        # Buyer TRN / trade licence for a Peppol ID that is not a TIN (the
+        # newcom e-invoice wrapper checks the same when the e-invoice is sent).
+        identifiers = customer_identifier_missing(frappe.get_doc("Customer", customer), peppol_id)
+        if identifiers:
+            problems.append(("Customer", customer, identifiers))
     missing = [label for field, label in get_address_required_fields() if not (address.get(field) or "").strip()]
     if _is_uae(address.country):
         emirate = (address.get("emirate") or "").strip()
