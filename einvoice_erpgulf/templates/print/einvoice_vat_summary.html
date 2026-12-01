@@ -1,11 +1,13 @@
 {#- VAT breakdown by Tax Category and the e-invoice totals, printed under the items
     table. Values are the e-invoice's (the JSON sent to Marmin), see
     countries/ae/print_details.py einvoice_vat_summary_html(doc). height: auto
-    overrides the formats' fixed .table-doc height. -#}
-<table class="einv-vat-summary" style="width: 100%; margin-top: 8px; page-break-inside: avoid;">
+    overrides the formats' fixed .table-doc height; the outer cells' padding is
+    !important so the formats' "td { padding: 6px !important }" does not inset
+    the tables from the items table's edges. -#}
+<table class="einv-vat-summary" style="width: 100%; margin-top: 8px; border-collapse: collapse; page-break-inside: avoid;">
     <tbody>
         <tr>
-            <td style="width: 58%; vertical-align: top; padding: 0 8px 0 0; border: none;">
+            <td style="width: 58%; vertical-align: top; padding: 0 8px 0 0 !important; border: none;">
                 <table class="table-doc" style="width: 100%; height: auto;">
                     <thead>
                         <tr>
@@ -27,8 +29,10 @@
                     </tbody>
                 </table>
             </td>
-            <td style="width: 42%; vertical-align: top; padding: 0; border: none;">
+            <td style="width: 42%; vertical-align: top; padding: 0 !important; border: none;">
                 <table class="table-doc" style="width: 100%; height: auto;">
+                    {#- amount column as wide as most formats' Net Amount column (100px) -#}
+                    <colgroup><col><col style="width: 100px;"></colgroup>
                     <thead>
                         <tr><th class="text-left" colspan="2">E-Invoice Totals ({{ v.currency }})</th></tr>
                     </thead>
