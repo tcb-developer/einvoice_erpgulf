@@ -147,6 +147,46 @@ MARMIN_DEFAULT_PAYMENT_MEANS_CODE = "1"
 MARMIN_APPROVED_PAYMENT_MEANS_CODES = {"1", "10", "20", "21", "30", "49", "54", "55", "68"}
 
 
+def marmin_note(text):
+    """Marmin accepts only letters, numbers and spaces in note (sandbox, 01 Dec
+    2026: "Period: 01-11-2026" was rejected). Other characters become spaces,
+    so "Period: 01-11-2026 to 30-11-2026" is sent as "Period 01 11 2026 to 30 11 2026"."""
+    import re
+
+    return " ".join(re.sub(r"[^A-Za-z0-9 ]+", " ", text or "").split())
+
+
+def document_payment_means_code(doc):
+    """Payment Means Code chosen for this document: the Sales Invoice's own
+    Payment Means Code (filled from the Company's Default Payment Means Code
+    and editable, 01 Dec 2026); when empty and the invoice has no Payments
+    rows, the Company default. "" leaves it to the Payments table."""
+    value = (doc.get("custom_payment_means_code") or "").strip()
+    if not value and not any(row.get("mode_of_payment") for row in doc.get("payments") or []):
+        value = (frappe.db.get_value("Company", doc.company, "custom_default_payment_means_code") or "").strip()
+    return value.partition(" - ")[0].strip()
+
+
+def company_payee_iban(company):
+    return (frappe.db.get_value("Company", company, "custom_payee_iban") or "").replace(" ", "").upper()
+
+
+def payment_means_problem(doc):
+    """Why this document's Payment Means Code cannot be sent, or None."""
+    code = document_payment_means_code(doc)
+    if not code:
+        return None
+    if code not in MARMIN_APPROVED_PAYMENT_MEANS_CODES or code in ("49", "54", "55"):
+        return _("Payment Means Code {0} cannot be sent on the e-invoice. Choose another one.").format(code)
+    if code == "30" and not company_payee_iban(doc.company):
+        return _(
+            "Payment Means Code 30 - Credit transfer needs the company's bank IBAN. "
+            "Fill Bank IBAN for Credit Transfer in the E-Invoicing section of Company {0}, "
+            "or choose another Payment Means Code."
+        ).format(frappe.utils.get_link_to_form("Company", doc.company))
+    return None
+
+
 MARMIN_ENDPOINT_SCHEME_ID_UAE = DEFAULT_ENDPOINT_SCHEME
 
 # Purchase debit note (return Purchase Invoice) = Marmin "self-billed credit
@@ -607,6 +647,11 @@ class MarminAdapter(BaseAdapter):
         # needed, so invoices from before go-live can be referenced too.
         payload["document_number"] = doc.name
 
+        # Credit Note Journal Entry: its User Remark (e.g. the period covered).
+        note = marmin_note(doc.flags.get("einvoice_note"))
+        if note:
+            payload["note"] = note
+
         originals = original_invoices(doc)
         if originals:
             payload["billing_reference"] = [
@@ -917,7 +962,18 @@ class MarminAdapter(BaseAdapter):
         return [{"payment_means_code": payment_code}]
 
     def _build_payment_means(self, doc):
-        """Build payment_means from this file's own"""
+        """Build payment_means: the document's Payment Means Code (Sales
+        Invoice field, else Company default), else the Payments table."""
+        code = document_payment_means_code(doc)
+        if code:
+            problem = payment_means_problem(doc)
+            if problem:
+                frappe.throw(problem, title=_("E-Invoice"))
+            entry = {"payment_means_code": code}
+            if code == "30":
+                entry["payee_financial_account"] = {"id": company_payee_iban(doc.company)}
+            return [entry]
+
         entries = []
 
         for pm in _marmin_sales_payment_means(doc):

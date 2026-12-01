@@ -605,6 +605,9 @@ def build_credit_note(doc):
     )
     cn.set("taxes", [])
     cn.append("taxes", {"charge_type": "On Net Total", "rate": vat_rate, "description": "VAT"})
+    # User Remark goes on the e-invoice as its note; Finance types the period
+    # the credit note covers there (01 Dec 2026).
+    cn.flags.einvoice_note = (doc.get("user_remark") or "").strip()
     return cn
 
 

@@ -217,12 +217,26 @@ def validate_customer_einvoice_details(doc, method=None):
     )
 
 
+def validate_payment_means(doc):
+    """Sales Invoice before_submit (via validate_party_address): the Payment
+    Means Code must be one the e-invoice can carry (code 30 needs the
+    company's IBAN). Only for the Marmin (UAE) adapter's fields."""
+    if not doc.meta.has_field("custom_payment_means_code"):
+        return
+    from einvoice_erpgulf.countries.ae.providers.marmin.adapter import payment_means_problem
+
+    problem = payment_means_problem(doc)
+    if problem:
+        frappe.throw(problem, title=_("E-Invoice details missing"))
+
+
 def validate_party_address(doc):
     """Customer (Sales) / Supplier (Purchase) address must have every field
     e-invoicing needs. Lists all missing fields in one message. Sales
     Invoices are checked by validate_customer_einvoice_details instead."""
     if doc.doctype == "Sales Invoice":
         validate_customer_einvoice_details(doc)
+        validate_payment_means(doc)
         return
     else:
         party_type, party = "Supplier", doc.supplier

@@ -14,6 +14,9 @@ Print formats call these through the jinja hook:
     {{ einvoice_vat_summary_html(doc) }}            VAT breakdown and e-invoice totals, under the items
     {{ einvoice_vat_summary_rows(doc, 5, 3) }}      the same as the last rows of the items table's tfoot,
                                                      lined up with its columns
+    {% set einv_totals = einvoice_totals(doc) %}    e-invoice totals that replace the format's own
+                                                     totals rows in the items table (01 Dec 2026)
+    {{ einvoice_vat_breakdown_rows(doc, 5, 3) }}    the VAT breakdown alone, under those rows
 
 The e-invoice values come from the JSON sent to Marmin (attached to the
 document when it was sent), else from the same payload builder, so the print
@@ -41,6 +44,7 @@ from einvoice_erpgulf.countries.ae.profile import (
 TEMPLATE = "einvoice_erpgulf/templates/print/einvoice_details.html"
 SUMMARY_TEMPLATE = "einvoice_erpgulf/templates/print/einvoice_vat_summary.html"
 SUMMARY_ROWS_TEMPLATE = "einvoice_erpgulf/templates/print/einvoice_vat_summary_rows.html"
+BREAKDOWN_ROWS_TEMPLATE = "einvoice_erpgulf/templates/print/einvoice_vat_breakdown_rows.html"
 PAYLOAD_FILE = "{0}_marmin_payload.json"
 
 # UNCL 4461 names of the payment means codes Marmin accepts.
@@ -295,10 +299,12 @@ DETAIL_ROWS = {
 		("E-Invoice Status", "status"),
 		("Invoice Type", "invoice_type_label"),
 		("Transaction Type", "transaction_type"),
+		("Invoice Reference", "invoice_reference"),
 		("VAT Point Date", "vat_point_date"),
 		("Due Date", "due_date"),
 		("Invoice Currency", "currency"),
 		("Payment Mode", "payment_mode"),
+		("Note", "note"),
 	),
 	"right": (
 		("Supplier TIN", "supplier_tin"),
@@ -311,7 +317,10 @@ DETAIL_ROWS = {
 }
 
 # Rows filled from the e-invoice itself; left out when it gives no value.
-VIEW_ROWS = {"vat_point_date", "due_date", "currency", "payment_mode", "business_process", "specification_id"}
+VIEW_ROWS = {
+	"invoice_reference", "vat_point_date", "due_date", "currency", "payment_mode", "note",
+	"business_process", "specification_id",
+}
 
 # With the e-invoice lines the Invoice No. / Payment Terms tables get long, so
 # their rows are set closer together (the formats pad every cell 6px). Sent
@@ -417,6 +426,17 @@ def _date(value):
 	return formatdate(value) if value else ""
 
 
+def _invoice_reference(payload):
+	"""Original invoice(s) of a credit note, as sent to Marmin in billing_reference."""
+	refs = []
+	for ref in payload.get("billing_reference") or []:
+		if not isinstance(ref, dict) or not ref.get("id"):
+			continue
+		date = _date(ref.get("issue_date"))
+		refs.append(f"{ref['id']} dated {date}" if date else ref["id"])
+	return ", ".join(refs)
+
+
 def _party_registration(doctype, name):
 	if not name:
 		return frappe._dict()
@@ -496,6 +516,9 @@ def _view_from_payload(doc, payload):
 			due_date=_date(payload.get("due_date")),
 			currency=payload.get("document_currency_code") or "",
 			payment_mode=_payment_mode(payload),
+			payment_code=str(((payload.get("payment_means") or [{}])[0] or {}).get("payment_means_code") or "").strip(),
+			invoice_reference=_invoice_reference(payload),
+			note=(payload.get("note") or "").strip(),
 			business_process=process.get("profile_id") or "",
 			specification_id=process.get("customization_id") or "",
 			**_sent_type(payload),
@@ -618,17 +641,7 @@ def einvoice_vat_summary_rows(doc, left_cols=5, label_cols=3):
 		view = einvoice_document_view(doc)
 		if not view or not view.breakdown:
 			return ""
-		t = view.totals
-		totals = [("Items Net Total", t.line_total, False)]
-		if t.charge_total:
-			totals.append(("Charges", t.charge_total, False))
-		totals += [
-			("Total Non-taxable Amount", t.non_taxable, False),
-			("Total Taxable Amount", t.taxable, False),
-			("Total Excluding VAT", t.excluding, False),
-			("Total VAT Amount", t.tax, False),
-			("Total Including VAT", t.including, True),
-		]
+		totals = _total_lines(view)
 
 		def money(value):
 			return fmt_money(value, precision=2, currency=view.currency)
@@ -646,4 +659,112 @@ def einvoice_vat_summary_rows(doc, left_cols=5, label_cols=3):
 		)
 	except Exception:
 		frappe.log_error(title="E-invoice print: VAT summary rows")
+		return ""
+
+
+def _total_lines(view):
+	"""(label, amount, bold) of the e-invoice totals, in print order."""
+	t = view.totals
+	totals = [("Items Net Total", t.line_total, False)]
+	if t.charge_total:
+		totals.append(("Charges", t.charge_total, False))
+	return totals + [
+		("Total Non-taxable Amount", t.non_taxable, False),
+		("Total Taxable Amount", t.taxable, False),
+		("Total Excluding VAT", t.excluding, False),
+		("Total VAT Amount", t.tax, False),
+		("Total Including VAT", t.including, True),
+	]
+
+
+def einvoice_totals(doc):
+	"""The e-invoice totals for the items table, each as {label, amount, strong}
+	with the amount formatted in the e-invoice currency. On a print with an
+	e-invoice they replace the format's own Total / VAT / Grand Total rows
+	(Finance, 01 Dec 2026); empty without an e-invoice, so the format prints
+	its own rows."""
+	try:
+		view = einvoice_document_view(doc)
+		if not view or not view.breakdown:
+			return []
+		return [
+			frappe._dict(
+				label=label,
+				amount=fmt_money(value, precision=2, currency=view.currency),
+				strong=strong,
+			)
+			for label, value, strong in _total_lines(view)
+		]
+	except Exception:
+		frappe.log_error(title="E-invoice print: totals")
+		return []
+
+
+BANK_LINES = (
+	("Beneficiary Name", "beneficiary"),
+	("Bank Name", "bank"),
+	("Account Number", "account"),
+	("IBAN", "iban"),
+	("SWIFT Code", "swift"),
+)
+
+
+def einvoice_bank_details_html(doc):
+	"""The company's bank details (Company > E-Invoicing > Bank Details for
+	Credit Transfer) when the e-invoice was sent with Payment Means Code 30 -
+	Credit transfer; empty otherwise (Finance, 01 Dec 2026)."""
+	view = einvoice_document_view(doc)
+	if not view or view.header.get("payment_code") != "30":
+		return ""
+	values = frappe.db.get_value(
+		"Company",
+		doc.company,
+		[
+			"company_name",
+			"custom_bank_beneficiary_name as beneficiary",
+			"custom_bank_name as bank",
+			"custom_bank_account_number as account",
+			"custom_payee_iban as iban",
+			"custom_bank_swift_code as swift",
+		],
+		as_dict=True,
+	) or {}
+	values["beneficiary"] = values.get("beneficiary") or values.get("company_name")
+	lines = [
+		f"<strong>{escape_html(label)}:</strong> {escape_html((values.get(key) or '').strip())}"
+		for label, key in BANK_LINES
+		if (values.get(key) or "").strip()
+	]
+	if not lines:
+		return ""
+	return '<div class="einv-bank-details" style="font-weight: normal; line-height: 1.6;">' + "<br>".join(lines) + "</div>"
+
+
+def einvoice_vat_breakdown_rows(doc, left_cols=5, label_cols=3, bank_details=1):
+	"""The VAT breakdown by Tax Category as the last rows of the items table's
+	tfoot, across its first left_cols columns (the e-invoice totals are already
+	in the rows above), with the bank details beside it when the e-invoice is
+	a credit transfer (bank_details=0 for formats that print their own bank
+	block). Empty without an e-invoice."""
+	try:
+		view = einvoice_document_view(doc)
+		if not view or not view.breakdown:
+			return ""
+
+		def money(value):
+			return fmt_money(value, precision=2, currency=view.currency)
+
+		return frappe.render_template(
+			BREAKDOWN_ROWS_TEMPLATE,
+			{
+				"v": view,
+				"money": money,
+				"percent": _percent,
+				"left_cols": cint(left_cols),
+				"label_cols": cint(label_cols),
+				"bank": einvoice_bank_details_html(doc) if cint(bank_details) else "",
+			},
+		)
+	except Exception:
+		frappe.log_error(title="E-invoice print: VAT breakdown rows")
 		return ""

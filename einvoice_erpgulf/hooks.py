@@ -106,6 +106,9 @@ jinja = {
         "einvoice_erpgulf.countries.ae.print_details.einvoice_line_vat",
         "einvoice_erpgulf.countries.ae.print_details.einvoice_vat_summary_html",
         "einvoice_erpgulf.countries.ae.print_details.einvoice_vat_summary_rows",
+        "einvoice_erpgulf.countries.ae.print_details.einvoice_totals",
+        "einvoice_erpgulf.countries.ae.print_details.einvoice_vat_breakdown_rows",
+        "einvoice_erpgulf.countries.ae.print_details.einvoice_bank_details_html",
     ],
 }
 
@@ -118,6 +121,7 @@ doctype_js = {
         "public/js/einvoice_common.js",
         "public/js/sales_invoice.js",
         "public/js/transaction_type_code.js",
+        "public/js/payment_means.js",
         "public/js/tooltip.js",
         "public/js/badge_sales.js",
         
