@@ -264,6 +264,8 @@ function einv_je_vat_correction(frm) {
                     () => {
                         if (answered) return;
                         answered = true;
+                        // Logged as a comment once the save has gone through.
+                        frm.einv_je_vat_ignored = true;
                         resolve();
                     }
                 );
@@ -308,7 +310,18 @@ frappe.ui.form.on("Journal Entry", {
         einv_je_load_ledger_items(frm);
         frm.einv_je_item = frm.doc.custom_einvoice_item || "";
     },
-    validate: (frm) => einv_je_vat_correction(frm),
+    validate: (frm) => {
+        frm.einv_je_vat_ignored = false;
+        return einv_je_vat_correction(frm);
+    },
+    // Ignore in the correction pop-up -> comment "Correction Suggestions ignored".
+    after_save: (frm) => {
+        if (!frm.einv_je_vat_ignored) return;
+        frm.einv_je_vat_ignored = false;
+        frappe
+            .xcall(EINV_JE_METHOD + ".log_ignored_vat_correction", { name: frm.doc.name })
+            .then(() => frm.reload_doc());
+    },
     voucher_type: einv_je_refresh,
     company: (frm) => {
         einv_je_refresh(frm);

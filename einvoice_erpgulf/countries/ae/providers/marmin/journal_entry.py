@@ -309,6 +309,26 @@ def get_vat_correction(doc):
     return vat_correction(doc)
 
 
+@frappe.whitelist()
+def log_ignored_vat_correction(name):
+    """After a save where the user chose Ignore in the correction pop-up: a
+    comment on the entry saying which suggestions were not applied."""
+    doc = frappe.get_doc(DOCTYPE, name)
+    doc.check_permission("write")
+    fix = vat_correction(doc)
+    if not fix:
+        return
+    money = lambda v: frappe.utils.fmt_money(v, currency=fix.currency)  # noqa: E731
+    lines = []
+    if fix.category:
+        lines.append(_("VAT Category: {0} (suggested {1})").format(
+            frappe.bold(fix.category[0] or _("empty")), frappe.bold(fix.category[1])))
+    for row in fix.rows:
+        lines.append(_("{0}: {1} (suggested {2})").format(row.label, frappe.bold(money(row.current)), frappe.bold(money(row.correct))))
+    items = "".join(f"<li>{line}</li>" for line in lines)
+    doc.add_comment("Comment", f"<b>{_('Correction Suggestions ignored')}</b><ul>{items}</ul>")
+
+
 def default_vat_category(doc):
     customer = _single_customer(doc)
     if not customer:
