@@ -250,6 +250,65 @@ def validate_vat_category(doc, method=None):
         )
 
 
+def _row_amount(row):
+    """Signed amount of a row in its account currency (debit positive)."""
+    return flt(row.get("debit_in_account_currency")) - flt(row.get("credit_in_account_currency"))
+
+
+def vat_correction(doc):
+    """What a Credit Note entry's VAT should be, for the correction pop-up on
+    save; None when nothing needs changing. The base is the entry's ledger
+    rows (not the customer and not VAT rows): with a VAT line the VAT must be
+    rate x that amount and the customer the two together, and the VAT
+    Category must be S; without one, S becomes O (the default rule)."""
+    if not applies(doc):
+        return None
+    customer = _single_customer(doc)
+    if not customer:
+        return None
+    tax_accounts = _tax_accounts(doc)
+    customer_rows = [r for r in doc.accounts if r.get("party_type") == "Customer" and r.get("party") == customer]
+    tax_rows = [r for r in doc.accounts if r.get("account") in tax_accounts]
+    ledger_rows = [r for r in doc.accounts if r.get("account") and r not in customer_rows and r not in tax_rows]
+    net = flt(abs(sum(_row_amount(r) for r in ledger_rows)), 2)
+    vat = flt(abs(sum(_row_amount(r) for r in tax_rows)), 2)
+    customer_amount = flt(abs(sum(_row_amount(r) for r in customer_rows)), 2)
+    category = doc.get("custom_vat_category") or ""
+    code = _category_code(category)
+    rate, _from_account = _vat_rate(doc)
+
+    out = frappe._dict(rows=[], category=None, net=net, rate=rate, currency=frappe.get_cached_value(
+        "Company", doc.company, "default_currency"))
+    if vat and code and code != "S":
+        out.category = (category, VAT_STANDARD)
+    elif not vat and code == "S":
+        out.category = (category, VAT_NOT_SUBJECT)
+
+    if vat and net and not cint(doc.get("multi_currency")):
+        correct_vat = flt(net * rate / 100, 2)
+        correct_total = flt(net + correct_vat, 2)
+        if len(tax_rows) == 1 and abs(vat - correct_vat) > VAT_TOLERANCE:
+            row = tax_rows[0]
+            field = "credit_in_account_currency" if _row_amount(row) < 0 else "debit_in_account_currency"
+            out.rows.append(frappe._dict(row=row.name, field=field, label=_("VAT ({0})").format(row.account),
+                                         current=vat, correct=correct_vat))
+        if len(customer_rows) == 1 and abs(customer_amount - correct_total) > VAT_TOLERANCE and (
+            out.rows or abs(vat - correct_vat) <= VAT_TOLERANCE
+        ):
+            row = customer_rows[0]
+            field = "debit_in_account_currency" if _row_amount(row) > 0 else "credit_in_account_currency"
+            out.rows.append(frappe._dict(row=row.name, field=field, label=_("Customer {0}").format(customer),
+                                         current=customer_amount, correct=correct_total))
+    return out if (out.rows or out.category) else None
+
+
+@frappe.whitelist()
+def get_vat_correction(doc):
+    """For the form: the correction pop-up's figures for the unsaved entry."""
+    doc = frappe.get_doc(json.loads(doc) if isinstance(doc, str) else doc)
+    return vat_correction(doc)
+
+
 def default_vat_category(doc):
     customer = _single_customer(doc)
     if not customer:

@@ -217,6 +217,62 @@ async function einv_je_clear_item_ledger(frm, previous_item) {
     }
 }
 
+// On save: when the VAT amount (or the VAT Category) does not fit the entry,
+// a confirmation pop-up shows the correct values. Yes applies them before the
+// save; No saves the entry as it is (the submit check still applies).
+function einv_je_vat_correction(frm) {
+    if (!einv_je_is_credit_note(frm) || frm.doc.docstatus !== 0 || !frm.get_field("custom_einvoice_item")) {
+        return;
+    }
+    return frappe
+        .xcall(EINV_JE_METHOD + ".get_vat_correction", { doc: frm.doc })
+        .then((fix) => {
+            if (!fix) return;
+            const money = (v) => format_currency(v, fix.currency);
+            const esc = frappe.utils.escape_html;
+            let rows = "";
+            if (fix.category) {
+                rows += `<tr><td>${__("VAT Category")}</td><td>${esc(fix.category[0] || __("(empty)"))}</td>` +
+                    `<td><b>${esc(fix.category[1])}</b></td></tr>`;
+            }
+            (fix.rows || []).forEach((r) => {
+                rows += `<tr><td>${esc(r.label)}</td><td class="text-right">${money(r.current)}</td>` +
+                    `<td class="text-right"><b>${money(r.correct)}</b></td></tr>`;
+            });
+            const basis = (fix.rows || []).length
+                ? `<p>${__("VAT is {0}% of the ledger amount {1}.", [fix.rate, money(fix.net)])}</p>`
+                : "";
+            const message =
+                `<p>${__("The VAT on this credit note does not look right. Apply the correct values?")}</p>` +
+                `<table class="table table-bordered table-sm"><thead><tr><th></th><th>${__("Current")}</th>` +
+                `<th>${__("Correct")}</th></tr></thead><tbody>${rows}</tbody></table>` +
+                basis +
+                `<p class="text-muted small">${__("No saves the entry as it is.")}</p>`;
+            return new Promise((resolve) => {
+                let answered = false;
+                const dialog = frappe.confirm(
+                    message,
+                    async () => {
+                        answered = true;
+                        for (const r of fix.rows || []) {
+                            const row = (frm.doc.accounts || []).find((x) => x.name === r.row);
+                            if (row) await frappe.model.set_value(row.doctype, row.name, r.field, r.correct);
+                        }
+                        if (fix.category) await frm.set_value("custom_vat_category", fix.category[1]);
+                        frm.refresh_field("accounts");
+                        resolve();
+                    },
+                    () => {
+                        if (answered) return;
+                        answered = true;
+                        resolve();
+                    }
+                );
+                dialog && dialog.set_title && dialog.set_title(__("Correct the VAT?"));
+            });
+        });
+}
+
 frappe.ui.form.on("Journal Entry", {
     setup(frm) {
         // Select Item is usually chosen first (the section sits above the
@@ -250,6 +306,7 @@ frappe.ui.form.on("Journal Entry", {
         einv_je_load_ledger_items(frm);
         frm.einv_je_item = frm.doc.custom_einvoice_item || "";
     },
+    validate: (frm) => einv_je_vat_correction(frm),
     voucher_type: einv_je_refresh,
     company: (frm) => {
         einv_je_refresh(frm);
