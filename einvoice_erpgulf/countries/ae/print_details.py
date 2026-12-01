@@ -310,9 +310,18 @@ DETAIL_ROWS = {
 # Rows filled from the e-invoice itself; left out when it gives no value.
 VIEW_ROWS = {"vat_point_date", "due_date", "currency", "payment_mode", "business_process", "specification_id"}
 
+# With the e-invoice lines the Invoice No. / Payment Terms tables get long, so
+# their rows are set closer together (the formats pad every cell 6px). Sent
+# with the left rows, so prints without an e-invoice keep their spacing.
+COMPACT_ROWS_STYLE = (
+	"<style>.print-format table.doc-info td, table.doc-info td "
+	"{ padding-top: 2px !important; padding-bottom: 2px !important; }</style>"
+)
+
 
 def _detail_rows(details, side):
-	return "".join(
+	style = COMPACT_ROWS_STYLE if side == "left" else ""
+	return style + "".join(
 		"<tr><td><span>{0}</span></td><td>:</td><td><strong>{1}</strong></td></tr>".format(
 			escape_html(label), escape_html(details.get(key) or "")
 		)
