@@ -73,6 +73,35 @@ def block_cancel_if_reported(doc, method=None):
 PURCHASE_ENABLED_FIELD = "custom_einvoice_purchase_enabled"
 
 
+BANK_DETAIL_FIELDS = (
+    ("custom_bank_beneficiary_name", "Beneficiary Name"),
+    ("custom_bank_name", "Bank Name"),
+    ("custom_bank_account_number", "Account Number"),
+    ("custom_payee_iban", "IBAN"),
+    ("custom_bank_swift_code", "SWIFT Code"),
+)
+
+
+def validate_company_bank_details(doc, method=None):
+    """Company.validate: with Default Payment Means Code 30 - Credit transfer
+    the Bank Details for Credit Transfer are mandatory (01 Dec 2026). The
+    form marks them required too; this also covers saves outside the form."""
+    if not doc.meta.has_field("custom_default_payment_means_code"):
+        return
+    code = (doc.get("custom_default_payment_means_code") or "").partition(" - ")[0].strip()
+    if not doc.get("custom_einvoice_enabled") or code != "30":
+        return
+    missing = [_(label) for field, label in BANK_DETAIL_FIELDS if not (doc.get(field) or "").strip()]
+    if missing:
+        frappe.throw(
+            _(
+                "Default Payment Means Code 30 - Credit transfer needs the Bank Details for "
+                "Credit Transfer. Fill:<br>&bull; {0}"
+            ).format("<br>&bull; ".join(missing)),
+            title=_("Bank details missing"),
+        )
+
+
 def purchase_einvoicing_enabled(company):
     """Purchase Invoices go to e-invoicing only when the Company has
     e-invoicing on AND "Send Purchase Invoices for E-Invoicing" ticked."""

@@ -199,8 +199,9 @@ def payment_means_problem(doc):
     if code == "30" and not company_payee_iban(doc.company):
         return _(
             "Payment Means Code 30 - Credit transfer needs the company's bank IBAN. "
-            "Fill Bank IBAN for Credit Transfer in the E-Invoicing section of Company {0}, "
-            "or choose another Payment Means Code."
+            "Fill IBAN under Bank Details for Credit Transfer in the E-Invoicing tab of "
+            "Company {0} (the section shows when Default Payment Means Code is 30 - Credit "
+            "transfer), or choose another Payment Means Code."
         ).format(frappe.utils.get_link_to_form("Company", doc.company))
     return None
 
