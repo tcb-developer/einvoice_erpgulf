@@ -1,0 +1,50 @@
+{#- VAT breakdown by Tax Category and the e-invoice totals, printed under the items
+    table. Values are the e-invoice's (the JSON sent to Marmin), see
+    countries/ae/print_details.py einvoice_vat_summary_html(doc). height: auto
+    overrides the formats' fixed .table-doc height. -#}
+<table class="einv-vat-summary" style="width: 100%; margin-top: 8px; page-break-inside: avoid;">
+    <tbody>
+        <tr>
+            <td style="width: 58%; vertical-align: top; padding: 0 8px 0 0; border: none;">
+                <table class="table-doc" style="width: 100%; height: auto;">
+                    <thead>
+                        <tr>
+                            <th class="text-left">VAT Category</th>
+                            <th class="text-right">Taxable Amount</th>
+                            <th class="text-center">VAT Rate</th>
+                            <th class="text-right">VAT Amount</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {%- for g in v.breakdown %}
+                        <tr>
+                            <td>{{ g.name }} ({{ g.code }})</td>
+                            <td class="text-right">{{ money(g.taxable) }}</td>
+                            <td class="text-center">{{ percent(g.percent) }}</td>
+                            <td class="text-right">{{ money(g.vat) }}</td>
+                        </tr>
+                        {%- endfor %}
+                    </tbody>
+                </table>
+            </td>
+            <td style="width: 42%; vertical-align: top; padding: 0; border: none;">
+                <table class="table-doc" style="width: 100%; height: auto;">
+                    <thead>
+                        <tr><th class="text-left" colspan="2">E-Invoice Totals ({{ v.currency }})</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td>Items Net Total</td><td class="text-right">{{ money(v.totals.line_total) }}</td></tr>
+                        {%- if v.totals.charge_total %}
+                        <tr><td>Charges</td><td class="text-right">{{ money(v.totals.charge_total) }}</td></tr>
+                        {%- endif %}
+                        <tr><td>Total Non-taxable Amount</td><td class="text-right">{{ money(v.totals.non_taxable) }}</td></tr>
+                        <tr><td>Total Taxable Amount</td><td class="text-right">{{ money(v.totals.taxable) }}</td></tr>
+                        <tr><td>Total Excluding VAT</td><td class="text-right">{{ money(v.totals.excluding) }}</td></tr>
+                        <tr><td>Total VAT Amount</td><td class="text-right">{{ money(v.totals.tax) }}</td></tr>
+                        <tr style="font-weight: bold;"><td>Total Including VAT</td><td class="text-right">{{ money(v.totals.including) }}</td></tr>
+                    </tbody>
+                </table>
+            </td>
+        </tr>
+    </tbody>
+</table>

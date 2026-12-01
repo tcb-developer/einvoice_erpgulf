@@ -93,13 +93,18 @@ after_migrate = "einvoice_erpgulf.core.setup.after_migrate"
 # =====================================================================
 # Used by the Sales Invoice / Journal Entry print formats (see
 # countries/ae/print_details.py): e-invoice lines (only once the e-invoice
-# exists), the Tax / Commercial title and the Credit Note Journal Entry line.
+# exists), the Tax / Commercial title, the Credit Note Journal Entry line, the
+# BILL FROM / BILL TO registration lines, each line's Tax Category and the VAT
+# breakdown with the e-invoice totals.
 jinja = {
     "methods": [
         "einvoice_erpgulf.countries.ae.print_details.einvoice_details_html",
         "einvoice_erpgulf.countries.ae.print_details.einvoice_details_rows",
         "einvoice_erpgulf.countries.ae.print_details.einvoice_credit_note_line",
         "einvoice_erpgulf.countries.ae.print_details.einvoice_document_title",
+        "einvoice_erpgulf.countries.ae.print_details.einvoice_party_lines",
+        "einvoice_erpgulf.countries.ae.print_details.einvoice_line_vat",
+        "einvoice_erpgulf.countries.ae.print_details.einvoice_vat_summary_html",
     ],
 }
 

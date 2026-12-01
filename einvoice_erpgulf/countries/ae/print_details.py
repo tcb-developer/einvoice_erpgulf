@@ -8,6 +8,14 @@ Print formats call these through the jinja hook:
                                              without those tables), just above BILL FROM
     {{ einvoice_document_title(doc) }}       TAX / COMMERCIAL INVOICE or CREDIT NOTE
     {% set cn = einvoice_credit_note_line(doc) %}   the Journal Entry credit note line
+    {{ einvoice_party_lines(doc, "supplier") }}     Email / Registration lines under BILL FROM
+    {{ einvoice_party_lines(doc, "buyer") }}        Registration lines under BILL TO
+    {{ einvoice_line_vat(doc, row, value) }}        VAT% cell plus the line's e-invoice Tax Category
+    {{ einvoice_vat_summary_html(doc) }}            VAT breakdown and e-invoice totals, under the items
+
+The e-invoice values come from the JSON sent to Marmin (attached to the
+document when it was sent), else from the same payload builder, so the print
+shows what the e-invoice carries.
 
 Both return nothing for a company without e-invoicing, so a print format
 shared by several companies prints as before for the others. Printing must
@@ -15,8 +23,10 @@ never fail, so every lookup here falls back to an empty value instead of
 throwing.
 """
 
+import json
+
 import frappe
-from frappe.utils import cint, escape_html, flt
+from frappe.utils import cint, escape_html, flt, fmt_money, formatdate
 
 from einvoice_erpgulf.countries.ae.profile import (
 	DEFAULT_ENDPOINT_SCHEME,
@@ -27,6 +37,33 @@ from einvoice_erpgulf.countries.ae.profile import (
 )
 
 TEMPLATE = "einvoice_erpgulf/templates/print/einvoice_details.html"
+SUMMARY_TEMPLATE = "einvoice_erpgulf/templates/print/einvoice_vat_summary.html"
+PAYLOAD_FILE = "{0}_marmin_payload.json"
+
+# UNCL 4461 names of the payment means codes Marmin accepts.
+PAYMENT_MEANS_NAMES = {
+	"1": "Instrument not defined",
+	"10": "In cash",
+	"20": "Cheque",
+	"21": "Banker's draft",
+	"30": "Credit transfer",
+	"49": "Direct debit",
+	"54": "Credit card",
+	"55": "Debit card",
+	"68": "Online payment service",
+}
+
+TAX_CATEGORY_NAMES = {
+	"S": "Standard rate",
+	"Z": "Zero rated",
+	"E": "Exempt",
+	"O": "Not subject to VAT",
+	"AE": "Reverse charge",
+}
+
+# Not taxable supplies (UAE VAT): exempt and out of scope. Zero rated and
+# reverse charge supplies are taxable.
+NON_TAXABLE_CODES = {"E", "O"}
 
 INVOICE_TYPE_LABELS = {
 	"380": "Tax Invoice",
@@ -255,14 +292,44 @@ DETAIL_ROWS = {
 		("E-Invoice Status", "status"),
 		("Invoice Type", "invoice_type_label"),
 		("Transaction Type", "transaction_type"),
+		("VAT Point Date", "vat_point_date"),
+		("Due Date", "due_date"),
+		("Invoice Currency", "currency"),
+		("Payment Mode", "payment_mode"),
 	),
 	"right": (
 		("Supplier TIN", "supplier_tin"),
 		("Supplier Peppol ID", "supplier_peppol"),
 		("Buyer TIN", "buyer_tin"),
 		("Buyer Peppol ID", "buyer_peppol"),
+		("Business Process", "business_process"),
+		("Specification ID", "specification_id"),
 	),
 }
+
+# Rows filled from the e-invoice itself; left out when it gives no value.
+VIEW_ROWS = {"vat_point_date", "due_date", "currency", "payment_mode", "business_process", "specification_id"}
+
+
+def _detail_rows(details, side):
+	return "".join(
+		"<tr><td><span>{0}</span></td><td>:</td><td><strong>{1}</strong></td></tr>".format(
+			escape_html(label), escape_html(details.get(key) or "")
+		)
+		for label, key in DETAIL_ROWS.get(side, ())
+		if key not in VIEW_ROWS or details.get(key)
+	)
+
+
+def _details_with_view(doc):
+	details = einvoice_print_details(doc)
+	if not details:
+		return None
+	details.invoice_type_label = f"{details.invoice_type_code} - {details.invoice_type}"
+	view = einvoice_document_view(doc)
+	if view:
+		details.update(view.header)
+	return details
 
 
 def einvoice_details_rows(doc, side="left"):
@@ -270,28 +337,249 @@ def einvoice_details_rows(doc, side="left"):
 	(class doc-info), so the e-invoice lines share their label, colon and
 	value columns. side = "left" or "right"; empty when not applicable."""
 	try:
-		details = einvoice_print_details(doc)
+		details = _details_with_view(doc)
 	except Exception:
 		frappe.log_error(title="E-invoice print: detail rows")
 		return ""
-	if not details:
-		return ""
-	details.invoice_type_label = f"{details.invoice_type_code} - {details.invoice_type}"
-	return "".join(
-		"<tr><td><span>{0}</span></td><td>:</td><td><strong>{1}</strong></td></tr>".format(
-			escape_html(label), escape_html(details.get(key) or "")
-		)
-		for label, key in DETAIL_ROWS.get(side, ())
-	)
+	return _detail_rows(details, side) if details else ""
 
 
 def einvoice_details_html(doc):
-	"""The "E-Invoice Details" block as HTML; empty when not applicable."""
+	"""The e-invoice lines as a stand-alone block (formats without the
+	Invoice No. / Payment Terms tables); empty when not applicable."""
 	try:
-		details = einvoice_print_details(doc)
+		details = _details_with_view(doc)
 	except Exception:
 		frappe.log_error(title="E-invoice print: details block")
 		return ""
 	if not details:
 		return ""
-	return frappe.render_template(TEMPLATE, {"e": details, "doc": doc})
+	return frappe.render_template(
+		TEMPLATE, {"left": _detail_rows(details, "left"), "right": _detail_rows(details, "right")}
+	)
+
+
+# ------------------------------------------------------ e-invoice view
+def _saved_payload(doc):
+	"""The JSON that was sent to Marmin, attached to the document on sending."""
+	file_name = frappe.db.get_value(
+		"File",
+		{
+			"attached_to_doctype": doc.doctype,
+			"attached_to_name": doc.name,
+			"file_name": PAYLOAD_FILE.format(doc.name),
+		},
+		"name",
+		order_by="creation desc",
+	)
+	if not file_name:
+		return None
+	return json.loads(frappe.get_doc("File", file_name).get_content())
+
+
+def _built_payload(doc):
+	"""The same JSON, built again (documents sent before the JSON was kept)."""
+	from einvoice_erpgulf.core.provider_settings import get_active_provider_settings
+	from einvoice_erpgulf.core.registry import get_adapter
+
+	adapter = get_adapter(get_active_provider_settings(doc.company))
+	if doc.doctype == "Journal Entry":
+		from einvoice_erpgulf.countries.ae.providers.marmin.journal_entry import build_credit_note
+
+		return adapter._build_credit_note_payload(build_credit_note(doc))
+	if cint(doc.get("is_return")):
+		return adapter._build_credit_note_payload(doc)
+	return adapter._build_invoice_payload(doc)
+
+
+def _payment_mode(payload):
+	means = (payload.get("payment_means") or [{}])[0] or {}
+	code = str(means.get("payment_means_code") or "").strip()
+	if not code:
+		return ""
+	name = PAYMENT_MEANS_NAMES.get(code)
+	return f"{code} - {name}" if name else code
+
+
+def _date(value):
+	return formatdate(value) if value else ""
+
+
+def _party_registration(doctype, name):
+	if not name:
+		return frappe._dict()
+	values = frappe.db.get_value(
+		doctype,
+		name,
+		[
+			"custom_trade_license_number as number",
+			"custom_legal_registration_identifier_type as type",
+			"custom_legal_registration_authority as authority",
+		],
+		as_dict=True,
+	)
+	return frappe._dict({k: (v or "").strip() for k, v in (values or {}).items()})
+
+
+def _category(tax_category):
+	tax_category = tax_category or {}
+	return (tax_category.get("id") or "S").upper(), flt(tax_category.get("percent"))
+
+
+def _view_from_payload(doc, payload):
+	lines = []
+	for line in payload.get("document_lines") or []:
+		price = line.get("price") or {}
+		base_quantity = flt(price.get("base_quantity")) or 1
+		amount = flt(abs(flt(line.get("quantity"))) * flt(price.get("base_amount")) / base_quantity, 2)
+		code, percent = _category(line.get("classified_tax_category"))
+		lines.append(frappe._dict(code=code, percent=percent, amount=amount))
+	charges = []
+	for charge in payload.get("charges") or []:
+		code, percent = _category(charge.get("tax_category"))
+		charges.append(frappe._dict(code=code, percent=percent, amount=flt(charge.get("amount"), 2)))
+
+	groups = {}
+	for entry in lines + charges:
+		group = groups.setdefault((entry.code, entry.percent), frappe._dict(code=entry.code, percent=entry.percent, taxable=0.0))
+		group.taxable = flt(group.taxable + entry.amount, 2)
+	breakdown = []
+	for group in groups.values():
+		group.vat = flt(group.taxable * group.percent / 100, 2)
+		group.name = TAX_CATEGORY_NAMES.get(group.code, group.code)
+		breakdown.append(group)
+
+	line_total = flt(sum(e.amount for e in lines), 2)
+	charge_total = flt(sum(e.amount for e in charges), 2)
+	excluding = flt(line_total + charge_total, 2)
+	non_taxable = flt(sum(g.taxable for g in breakdown if g.code in NON_TAXABLE_CODES), 2)
+	tax = flt(sum(g.vat for g in breakdown), 2)
+
+	from einvoice_erpgulf.core.registry import get_profile
+
+	process = get_profile(doc.company).process_billing
+	supplier = payload.get("accounting_supplier_party") or {}
+	buyer = payload.get("accounting_customer_party") or {}
+	buyer_endpoint = (buyer.get("endpoint_id") or "").strip()
+	if buyer_endpoint and buyer.get("endpoint_scheme_id") and ":" not in buyer_endpoint:
+		buyer_endpoint = f"{buyer['endpoint_scheme_id']}:{buyer_endpoint}"
+	customer = doc.get("customer") if doc.doctype == "Sales Invoice" else None
+	if doc.doctype == "Journal Entry":
+		line = einvoice_credit_note_line(doc)
+		customer = line.customer if line else None
+
+	return frappe._dict(
+		header=frappe._dict(
+			vat_point_date=_date(payload.get("issue_date")),
+			due_date=_date(payload.get("due_date")),
+			currency=payload.get("document_currency_code") or "",
+			payment_mode=_payment_mode(payload),
+			business_process=process.get("profile_id") or "",
+			specification_id=process.get("customization_id") or "",
+			**({"buyer_peppol": _peppol(buyer_endpoint)} if buyer_endpoint else {}),
+		),
+		supplier=frappe._dict(email=supplier.get("email") or "", **_party_registration("Company", doc.company)),
+		buyer=_party_registration("Customer", customer),
+		lines=lines,
+		breakdown=breakdown,
+		totals=frappe._dict(
+			line_total=line_total,
+			charge_total=charge_total,
+			non_taxable=non_taxable,
+			taxable=flt(excluding - non_taxable, 2),
+			excluding=excluding,
+			tax=tax,
+			including=flt(excluding + tax, 2),
+		),
+		currency=payload.get("document_currency_code") or doc.get("currency"),
+	)
+
+
+def einvoice_document_view(doc):
+	"""What the e-invoice of this document carries, for the print; None for a
+	document without an e-invoice. Worked out once per document per print."""
+	if not einvoice_print_details(doc):
+		return None
+	cache = getattr(frappe.local, "einvoice_print_views", None)
+	if cache is None:
+		cache = frappe.local.einvoice_print_views = {}
+	key = (doc.doctype, doc.name, str(doc.get("modified")))
+	if key not in cache:
+		try:
+			payload = _saved_payload(doc) or _built_payload(doc)
+			cache[key] = _view_from_payload(doc, payload) if payload else None
+		except frappe.ValidationError:
+			# e.g. no provider set, or master data the payload needs is missing:
+			# the print simply goes without these fields
+			cache[key] = None
+		except Exception:
+			frappe.log_error(title="E-invoice print: e-invoice view")
+			cache[key] = None
+	return cache[key]
+
+
+PARTY_LINES = (
+	("Registration No.", "number"),
+	("Registration Type", "type"),
+	("Registration Authority", "authority"),
+)
+
+
+def einvoice_party_lines(doc, party="supplier"):
+	"""Extra lines under BILL FROM (party "supplier") or BILL TO ("buyer"):
+	the e-invoice email (supplier) and legal registration; empty without an
+	e-invoice."""
+	try:
+		view = einvoice_document_view(doc)
+		if not view:
+			return ""
+		values = view.supplier if party == "supplier" else view.buyer
+		rows = []
+		if party == "supplier" and values.get("email") and values.email not in (doc.get("company_address_display") or ""):
+			rows.append(("Email", values.email))
+		rows += [(label, values.get(key)) for label, key in PARTY_LINES if values.get(key)]
+		return "".join("<br>{0}: {1}".format(escape_html(label), escape_html(value)) for label, value in rows)
+	except Exception:
+		frappe.log_error(title="E-invoice print: party lines")
+		return ""
+
+
+def _percent(value):
+	return f"{flt(value):g}%"
+
+
+def einvoice_line_vat(doc, row, value=0):
+	"""The VAT% cell: the format's own value, and under it the line's Tax
+	Category on the e-invoice (e.g. "S - 5%"). row is the item row (Sales
+	Invoice) or None (Journal Entry)."""
+	try:
+		view = einvoice_document_view(doc)
+		# A Credit Note Journal Entry is reported as one line.
+		position = 0 if doc.doctype == "Journal Entry" else cint((row or {}).get("idx")) - 1
+		if view and 0 <= position < len(view.lines):
+			line = view.lines[position]
+			return '{0}<br><span style="white-space: nowrap;">{1} - {2}</span>'.format(
+				escape_html(str(value)), escape_html(line.code), _percent(line.percent)
+			)
+	except Exception:
+		frappe.log_error(title="E-invoice print: line VAT")
+	return value
+
+
+def einvoice_vat_summary_html(doc):
+	"""VAT breakdown by Tax Category and the e-invoice totals, as on the
+	e-invoice; empty without an e-invoice."""
+	try:
+		view = einvoice_document_view(doc)
+		if not view or not view.breakdown:
+			return ""
+
+		def money(value):
+			return fmt_money(value, precision=2, currency=view.currency)
+
+		return frappe.render_template(
+			SUMMARY_TEMPLATE, {"v": view, "money": money, "percent": _percent}
+		)
+	except Exception:
+		frappe.log_error(title="E-invoice print: VAT summary")
+		return ""
