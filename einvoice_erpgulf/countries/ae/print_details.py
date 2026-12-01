@@ -163,13 +163,19 @@ def document_type_code(doc):
 
 def einvoice_document_title(doc):
 	"""Printed title: TAX INVOICE, TAX CREDIT NOTE, COMMERCIAL INVOICE or
-	COMMERCIAL CREDIT NOTE. Other companies keep the Tax titles."""
+	COMMERCIAL CREDIT NOTE. A Credit Note Journal Entry without VAT (81)
+	prints CREDIT NOTE, as the Marmin copy does (Finance, 01 Dec 2026).
+	Other companies keep the Tax titles."""
+	is_journal_entry = doc.get("doctype") == "Journal Entry"
 	try:
 		if _enabled(doc.get("company")):
-			return INVOICE_TYPE_LABELS[document_type_code(doc)].upper()
+			code = document_type_code(doc)
+			if is_journal_entry and code == "81":
+				return "CREDIT NOTE"
+			return INVOICE_TYPE_LABELS[code].upper()
 	except Exception:
 		frappe.log_error(title="E-invoice print: document title")
-	return "TAX CREDIT NOTE" if cint(doc.get("is_return")) else "TAX INVOICE"
+	return "TAX CREDIT NOTE" if is_journal_entry or cint(doc.get("is_return")) else "TAX INVOICE"
 
 
 def _customer_ids(customer):
