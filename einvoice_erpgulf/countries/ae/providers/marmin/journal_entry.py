@@ -208,6 +208,48 @@ def validate_vat_amount(doc, method=None):
         frappe.throw(vat_mismatch_message(doc, m), title=_("VAT amount does not match"))
 
 
+def _category_code(category):
+    return (category or "").split(" - ")[0].strip().upper()
+
+
+def validate_vat_category(doc, method=None):
+    """before_submit: the VAT Category must agree with the VAT line, or the
+    e-invoice and the books disagree (UAT INV-2026-12589 shows the cost of
+    that): S needs a VAT line, and a VAT line needs S."""
+    if not applies(doc):
+        return
+    customer = _single_customer(doc)
+    if not customer:
+        return
+    _gross, vat, _net = amounts(doc, customer)
+    category = doc.get("custom_vat_category") or ""
+    code = _category_code(category)
+    if code == "S" and not vat:
+        frappe.throw(
+            _(
+                "VAT Category is {0}, but the entry has no VAT line. The e-invoice would report 5% VAT "
+                "that is not in the books.<br><br>Add the VAT line (5% of the amount) on the VAT account, "
+                "or choose {1}, {2} or {3}."
+            ).format(
+                frappe.bold(category), frappe.bold("Z - Zero rated"), frappe.bold("E - Exempt from tax"),
+                frappe.bold(VAT_NOT_SUBJECT),
+            ),
+            title=_("VAT Category does not match the VAT line"),
+        )
+    if vat and code and code != "S":
+        currency = frappe.get_cached_value("Company", doc.company, "default_currency")
+        frappe.throw(
+            _(
+                "The entry has a VAT line of {0}, but VAT Category is {1}. The e-invoice would report no VAT "
+                "while the books have it.<br><br>Choose {2}, or remove the VAT line."
+            ).format(
+                frappe.bold(frappe.utils.fmt_money(vat, currency=currency)), frappe.bold(category),
+                frappe.bold(VAT_STANDARD),
+            ),
+            title=_("VAT Category does not match the VAT line"),
+        )
+
+
 def default_vat_category(doc):
     customer = _single_customer(doc)
     if not customer:

@@ -173,6 +173,8 @@ doc_events = {
     "Journal Entry": {
         "validate": "einvoice_erpgulf.countries.ae.providers.marmin.journal_entry.validate",
         "before_submit": [
+            # VAT Category must agree with the VAT line (S <-> a VAT line).
+            "einvoice_erpgulf.countries.ae.providers.marmin.journal_entry.validate_vat_category",
             "einvoice_erpgulf.countries.ae.providers.marmin.journal_entry.validate_vat_amount",
             # Select Item and its mapped ledger must agree (Finance point 6).
             "einvoice_erpgulf.countries.ae.providers.marmin.credit_note_items.validate_item_ledger",
