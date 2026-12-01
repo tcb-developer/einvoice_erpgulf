@@ -48,6 +48,26 @@ def selected_positions(doc):
 	return set(frappe.get_all(DOCTYPE, filters={"name": ["in", list(names)]}, pluck="position"))
 
 
+EXPORTS = "Exports"
+EXPORTS_POSITION = 8
+
+# Marmin: a buyer of an export is not on Peppol; the e-invoice carries this
+# fixed endpoint (scheme 0235) instead of the customer's own Peppol ID.
+EXPORT_ENDPOINT_ID = "9900000099"
+
+
+def is_export(doc):
+	"""The document's Transaction Types include Exports (place 8 of the code)."""
+	from einvoice_erpgulf.countries.ae.profile import transaction_type_flags
+
+	return transaction_type_flags(doc)[EXPORTS_POSITION - 1] == "1"
+
+
+def customer_is_export(customer):
+	"""Exports is among the Customer's E-Invoice Transaction Types."""
+	return EXPORTS in customer_transaction_types(customer)
+
+
 def customer_transaction_types(customer):
 	"""Transaction Types set on the Customer, in their order."""
 	if not customer or not frappe.get_meta("Customer").has_field(TABLE_FIELD):

@@ -140,15 +140,16 @@ def _is_uae(country):
     return (country or "").strip().lower() in ("united arab emirates", "uae")
 
 
-def customer_einvoice_problems(customer, address_name=None):
+def customer_einvoice_problems(customer, address_name=None, export=False):
     """What a customer still needs before its e-invoice can be sent, as a
     list of (doctype, name, [missing labels]). Empty when nothing is missing.
     Mirrors what the Marmin adapter needs for the buyer, so a document is
-    stopped on submit instead of failing later at Marmin."""
+    stopped on submit instead of failing later at Marmin. An export needs no
+    Peppol ID: the e-invoice uses Marmin's export endpoint 0235:9900000099."""
     from einvoice_erpgulf.countries.ae.profile import emirate_code
 
     problems = []
-    if not (frappe.db.get_value("Customer", customer, "custom_peppol_id") or "").strip():
+    if not export and not (frappe.db.get_value("Customer", customer, "custom_peppol_id") or "").strip():
         problems.append(("Customer", customer, [_("PEPPOL ID (Participant ID)")]))
 
     # Same address the adapter sends: the document's, else Customer Primary Address.
@@ -193,7 +194,12 @@ def validate_customer_einvoice_details(doc, method=None):
     customer, address_name = _document_customer(doc)
     if not customer:
         return
-    problems = customer_einvoice_problems(customer, address_name)
+    from einvoice_erpgulf.countries.ae.transaction_types import customer_is_export, is_export
+
+    # Export: the Sales Invoice has Transaction Type Exports, or (Quotation /
+    # Sales Order, which carry no Transaction Types) the Customer has it.
+    export = customer_is_export(customer) or (doc.doctype == "Sales Invoice" and is_export(doc))
+    problems = customer_einvoice_problems(customer, address_name, export=export)
     if not problems:
         return
     blocks = "".join(

@@ -48,6 +48,26 @@ def _marmin_sales_invoice_type_code(doc):
     return "480" if commercial else "380"
 
 
+COMMERCIAL_TYPE_CODES = ("480", "81")
+
+
+def _marmin_commercial_out_of_scope(payload, type_code):
+    """Marmin accepts only E or O lines on a Commercial Invoice / Commercial
+    Credit Note ("For invoice type code 480, tax category must be one of E or
+    O", UAT INV-2026-12595, 01 Dec 2026). A zero-rated (Z) line or document
+    charge on such a document is sent as O (not subject to VAT); amounts and
+    the 0% rate stay the same."""
+    if type_code not in COMMERCIAL_TYPE_CODES:
+        return
+    categories = [line.get("classified_tax_category") for line in payload.get("document_lines") or []]
+    categories += [charge.get("tax_category") for charge in payload.get("charges") or []]
+    for category in categories:
+        if isinstance(category, dict) and category.get("id") == "Z":
+            category["id"] = "O"
+            category.pop("tax_exemption_reason_code", None)
+            category.pop("tax_exemption_reason", None)
+
+
 def _marmin_purchase_invoice_type_code(doc):
     """Purchase Invoice invoice_type_code, same rule purchase_json.py's own
     get_invoice_type_code uses: "361" for a return, else "389"."""
@@ -491,6 +511,7 @@ class MarminAdapter(BaseAdapter):
             ],
         }
         self._add_document_charges(payload, doc, default_vat_category, default_exemption_label)
+        _marmin_commercial_out_of_scope(payload, payload["invoice_type_code"])
         _marmin_add_transaction_details(payload, doc)
         return payload
 
@@ -572,6 +593,7 @@ class MarminAdapter(BaseAdapter):
             payload["discrepancy_response"] = reason_code
 
         self._add_document_charges(payload, doc, default_vat_category, default_exemption_label)
+        _marmin_commercial_out_of_scope(payload, payload["credit_note_type_code"])
         _marmin_add_transaction_details(payload, doc)
 
         # ERPNext keeps return quantities negative; Marmin wants them positive.
@@ -1079,7 +1101,11 @@ class MarminAdapter(BaseAdapter):
                 ).format(doc.customer)
             )
 
-        endpoint_id = customer_doc.custom_peppol_id
+        from einvoice_erpgulf.countries.ae.transaction_types import EXPORT_ENDPOINT_ID, is_export
+
+        # An export (Transaction Type "Exports") goes to Marmin's fixed export
+        # endpoint 0235:9900000099; the customer's own Peppol ID is not used.
+        endpoint_id = EXPORT_ENDPOINT_ID if is_export(doc) else customer_doc.custom_peppol_id
         if not endpoint_id:
             frappe.throw(
                 _(
