@@ -171,6 +171,24 @@ def company_payee_iban(company):
     return (frappe.db.get_value("Company", company, "custom_payee_iban") or "").replace(" ", "").upper()
 
 
+def company_payee_account(company):
+    """Company > E-Invoicing > Bank Details for Credit Transfer as Marmin's
+    payee_financial_account: IBAN, beneficiary name (else the company name)
+    and SWIFT code. Marmin keeps the SWIFT only in the flat
+    financial_institution_branch_id field (sandbox, 01 Dec 2026)."""
+    values = frappe.db.get_value(
+        "Company", company, ["company_name", "custom_bank_beneficiary_name", "custom_bank_swift_code"], as_dict=True
+    ) or {}
+    account = {
+        "id": company_payee_iban(company),
+        "name": (values.get("custom_bank_beneficiary_name") or values.get("company_name") or "").strip(),
+    }
+    swift = (values.get("custom_bank_swift_code") or "").replace(" ", "").upper()
+    if swift:
+        account["financial_institution_branch_id"] = swift
+    return account
+
+
 def payment_means_problem(doc):
     """Why this document's Payment Means Code cannot be sent, or None."""
     code = document_payment_means_code(doc)
@@ -971,7 +989,7 @@ class MarminAdapter(BaseAdapter):
                 frappe.throw(problem, title=_("E-Invoice"))
             entry = {"payment_means_code": code}
             if code == "30":
-                entry["payee_financial_account"] = {"id": company_payee_iban(doc.company)}
+                entry["payee_financial_account"] = company_payee_account(doc.company)
             return [entry]
 
         entries = []
