@@ -163,8 +163,10 @@ async function einv_je_item_from_ledger(frm) {
 
 frappe.ui.form.on("Journal Entry", {
     setup(frm) {
-        // Only the options that fit the entry: the item of its mapped ledger,
-        // or, without one, the items that have no ledger of their own.
+        // Select Item is usually chosen first (the section sits above the
+        // Accounting Entries), so every Credit Note Services item is offered.
+        // Once the entry has a mapped ledger, only that ledger's item is; the
+        // submit check stops any other wrong pair.
         frm.set_query("custom_einvoice_item", () => {
             const filters = { is_stock_item: 0, disabled: 0, item_group: "Credit Note Services" };
             const mapping = einv_je_ledger_items[frm.doc.company];
@@ -172,8 +174,6 @@ frappe.ui.form.on("Journal Entry", {
                 const own = [...new Set((frm.doc.accounts || []).map((r) => mapping[r.account]).filter(Boolean))];
                 if (own.length) {
                     filters.name = ["in", own];
-                } else if (Object.keys(mapping).length) {
-                    filters.name = ["not in", Object.values(mapping)];
                 }
             }
             return { filters };
