@@ -8,10 +8,13 @@ formats (after einvoice_print_formats, which added the e-invoice lines):
 - Under BILL TO (after the Customer TRN): the customer's legal registration.
 - Under the items table: the VAT breakdown by Tax Category and the e-invoice
   totals.
+- The BILL FROM: / BILL TO: / SHIP TO: labels in bold (Sales Invoice and
+  Journal Entry formats; asked for on 01 Dec 2026).
 
-All of it prints only once the invoice has an e-invoice, and prints nothing
-for a company without e-invoicing. Nothing else in a format changes. Safe to
-run again: each piece is added only when it is not there yet.
+The e-invoice fields print only once the invoice has an e-invoice, and print
+nothing for a company without e-invoicing; the bold labels apply to every
+print. Nothing else in a format changes. Safe to run again: each piece is
+added only when it is not there yet.
 """
 
 import re
@@ -24,6 +27,7 @@ LINE_VAT_RE = re.compile(r"\{\{\s*(\(\s*row\.tax_rate or 0\s*\)\s*\|\s*abs|row\.
 SUPPLIER_TRN_RE = re.compile(r'TRN:\s*\{\{[^}]*"Company"[^}]*\}\}')
 BUYER_TRN_RE = re.compile(r"Customer TRN:\s*\{\{[^}]*\}\}")
 ITEMS_END_RE = re.compile(r"</tfoot>\s*</table>")
+PARTY_LABEL_RE = re.compile(r"<p>\s*(BILL FROM|BILL TO|SHIP TO)\s*:\s*</p>")
 
 SUPPLIER_LINES = '{{ einvoice_party_lines(doc, "supplier") }}'
 BUYER_LINES = '{{ einvoice_party_lines(doc, "buyer") }}'
@@ -37,9 +41,14 @@ def _insert_after(html, pattern, text):
 	return html[: match.end()] + text + html[match.end() :]
 
 
+def bold_party_labels(html):
+	return PARTY_LABEL_RE.sub(lambda m: f"<p><b>{m.group(1)}:</b></p>", html)
+
+
 def updated_html(html):
 	"""The Sales Invoice format HTML with the e-invoice fields added
 	(unchanged when there is nothing to add)."""
+	html = bold_party_labels(html)
 	if "einvoice_line_vat" not in html:
 		html = LINE_VAT_RE.sub(lambda m: "{{ einvoice_line_vat(doc, row, %s) }}" % m.group(1), html)
 	if SUPPLIER_LINES not in html:
@@ -54,10 +63,8 @@ def updated_html(html):
 def execute(dry_run=False):
 	changed = []
 	for row in candidates():
-		if row.doc_type != "Sales Invoice":
-			continue
 		html = frappe.db.get_value("Print Format", row.name, "html") or ""
-		new_html = updated_html(html)
+		new_html = updated_html(html) if row.doc_type == "Sales Invoice" else bold_party_labels(html)
 		if new_html == html:
 			continue
 		changed.append(row.name)
