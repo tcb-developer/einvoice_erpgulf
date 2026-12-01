@@ -30,14 +30,22 @@ from einvoice_erpgulf.countries.ae.providers.marmin.document_charges import (
 
 
 def _marmin_sales_invoice_type_code(doc):
-    """Sales Invoice invoice_type_code, same rule json_einvoice.py's own
-    get_invoice_type_code uses: "380" tax invoice, "480" out-of-scope invoice,
-    "381" credit note, "81" out-of-scope credit note. The out-of-scope return
-    is checked first; otherwise every return would get "381"."""
-    out_of_scope = doc.custom_vat_category == "O - Not subject to VAT"
+    """Sales Invoice invoice_type_code (credit_note_type_code on a return):
+    "380" Tax Invoice, "381" Tax Credit Note, "480" Commercial Invoice, "81"
+    Commercial Credit Note.
+
+    Finance (30 Nov 2026): an invoice issued from Jebel Ali (Place of Supply or
+    an MFC warehouse) is a Commercial Invoice, and so is one whose lines are all
+    Exempt or Not subject to VAT; a VAT 5% line keeps it a Tax Invoice. The rule
+    lives in print_details.is_commercial_invoice, so the e-invoice and the
+    printed title always agree (until 01 Dec 2026 only the header VAT Category
+    "O - Not subject to VAT" gave 480 / 81)."""
+    from einvoice_erpgulf.countries.ae.print_details import is_commercial_invoice
+
+    commercial = is_commercial_invoice(doc)
     if doc.is_return == 1:
-        return "81" if out_of_scope else "381"
-    return "480" if out_of_scope else "380"
+        return "81" if commercial else "381"
+    return "480" if commercial else "380"
 
 
 def _marmin_purchase_invoice_type_code(doc):

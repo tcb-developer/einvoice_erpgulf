@@ -433,6 +433,16 @@ def _party_registration(doctype, name):
 	return frappe._dict({k: (v or "").strip() for k, v in (values or {}).items()})
 
 
+def _sent_type(payload):
+	"""Invoice Type row from the code the e-invoice was sent with (documents
+	sent before 01 Dec 2026 may differ from today's rule)."""
+	code = str(payload.get("invoice_type_code") or payload.get("credit_note_type_code") or "").strip()
+	if code not in INVOICE_TYPE_LABELS:
+		return {}
+	return {"invoice_type_code": code, "invoice_type": INVOICE_TYPE_LABELS[code],
+		"invoice_type_label": f"{code} - {INVOICE_TYPE_LABELS[code]}"}
+
+
 def _category(tax_category):
 	tax_category = tax_category or {}
 	return (tax_category.get("id") or "S").upper(), flt(tax_category.get("percent"))
@@ -488,6 +498,7 @@ def _view_from_payload(doc, payload):
 			payment_mode=_payment_mode(payload),
 			business_process=process.get("profile_id") or "",
 			specification_id=process.get("customization_id") or "",
+			**_sent_type(payload),
 			**({"buyer_peppol": _peppol(buyer_endpoint)} if buyer_endpoint else {}),
 		),
 		supplier=frappe._dict(email=supplier.get("email") or "", **_party_registration("Company", doc.company)),
