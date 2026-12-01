@@ -7,6 +7,12 @@ sale (00000000) keeps exactly the payload it had before:
 - 6 Agent Billing: seller_supplier_party.id = Principal TRN
 - 7 E-commerce, 8 Exports: delivery (Shipping Address + delivery date)
 
+Any other invoice or credit note with a Shipping Address also carries it as
+delivery (user, 01 Dec 2026, Option A: Marmin's PDF otherwise prints the
+buyer address under Ship To). PINT AE requires delivery only for 7 and 8
+(ibr-142-ae, ibr-152-ae); elsewhere it is optional, so an incomplete address
+is left out instead of blocking the e-invoice.
+
 Profit Margin Scheme (3) needs VAT category N on the lines, which the lines
 already carry. Deemed (2) and Continuous (5) need nothing. The Sales Invoice
 submit check (transaction_types.validate_transaction_type_details) makes
@@ -46,7 +52,12 @@ def delivery(doc):
 	address = frappe.get_doc("Address", name)
 	country_code = country_code_mapping().get((address.country or "").lower(), "AE")
 	if country_code == "AE":
-		subentity = emirate_code(address.get("emirate"))
+		# Emirate field, else the emirate written in State or City ("DUBAI").
+		subentity = (
+			emirate_code(address.get("emirate"))
+			or emirate_code(address.get("state"))
+			or emirate_code(address.get("city"))
+		)
 	else:
 		subentity = address.get("state") or address.get("custom_governorate")
 	return {
@@ -67,8 +78,31 @@ def delivery(doc):
 	}
 
 
+DELIVERY_ADDRESS_PARTS = ("street_name", "city_name", "country_subentity", "country_code")
+
+
+def optional_delivery(doc):
+	"""The Shipping Address as delivery for an invoice that does not need one,
+	or None when it has none or the address lacks line 1, city, emirate /
+	state or country (the parts PINT AE asks of a delivery address)."""
+	if not doc.get("shipping_address_name") or not frappe.db.exists("Address", doc.shipping_address_name):
+		return None
+	result = delivery(doc)
+	address = result["delivery_location"]["address"]
+	if any(not address.get(part) for part in DELIVERY_ADDRESS_PARTS):
+		return None
+	return result
+
+
 def add_transaction_details(payload, doc):
 	flags = payload.get("profile_execution_id") or "00000000"
+	# Delivery: required for E-commerce / Exports, else the Shipping Address when complete.
+	if flags[6] == "1" or flags[7] == "1":
+		payload["delivery"] = delivery(doc)
+	else:
+		shipping = optional_delivery(doc)
+		if shipping:
+			payload["delivery"] = shipping
 	if flags == "00000000":
 		return
 	if flags[0] == "1":
@@ -79,5 +113,3 @@ def add_transaction_details(payload, doc):
 		payload["invoice_period"] = {"start_date": str(getdate(doc.from_date)), "end_date": str(getdate(doc.to_date))}
 	if flags[5] == "1" and (doc.get("custom_principal_trn") or "").strip():
 		payload["seller_supplier_party"] = {"id": doc.custom_principal_trn.strip()}
-	if flags[6] == "1" or flags[7] == "1":
-		payload["delivery"] = delivery(doc)
