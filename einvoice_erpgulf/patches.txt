@@ -7,3 +7,4 @@
 einvoice_erpgulf.patches.einvoice_print_formats
 einvoice_erpgulf.patches.einvoice_print_formats_marmin_fields
 einvoice_erpgulf.patches.einvoice_print_formats_summary_in_items
+einvoice_erpgulf.patches.einvoice_print_formats_address_spacing
