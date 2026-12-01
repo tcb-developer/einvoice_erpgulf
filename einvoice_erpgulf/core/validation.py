@@ -82,24 +82,13 @@ BANK_DETAIL_FIELDS = (
 )
 
 
-def validate_company_bank_details(doc, method=None):
-    """Company.validate: with Default Payment Means Code 30 - Credit transfer
-    the Bank Details for Credit Transfer are mandatory (01 Dec 2026). The
-    form marks them required too; this also covers saves outside the form."""
-    if not doc.meta.has_field("custom_default_payment_means_code"):
-        return
-    code = (doc.get("custom_default_payment_means_code") or "").partition(" - ")[0].strip()
-    if not doc.get("custom_einvoice_enabled") or code != "30":
-        return
-    missing = [_(label) for field, label in BANK_DETAIL_FIELDS if not (doc.get(field) or "").strip()]
-    if missing:
-        frappe.throw(
-            _(
-                "Default Payment Means Code 30 - Credit transfer needs the Bank Details for "
-                "Credit Transfer. Fill:<br>&bull; {0}"
-            ).format("<br>&bull; ".join(missing)),
-            title=_("Bank details missing"),
-        )
+def missing_company_bank_details(company):
+    """Labels of the Bank Details for Credit Transfer still empty on the
+    Company. They are not mandatory on the Company (01 Dec 2026); a Sales
+    Invoice with Payment Means Code 30 - Credit transfer is stopped at submit
+    while any is empty (marmin adapter payment_means_problem)."""
+    values = frappe.db.get_value("Company", company, [field for field, _label in BANK_DETAIL_FIELDS], as_dict=True) or {}
+    return [_(label) for field, label in BANK_DETAIL_FIELDS if not (values.get(field) or "").strip()]
 
 
 def purchase_einvoicing_enabled(company):

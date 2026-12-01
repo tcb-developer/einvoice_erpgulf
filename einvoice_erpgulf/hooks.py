@@ -154,8 +154,6 @@ doc_events = {
     "Company": {
         "validate": [
             "einvoice_erpgulf.core.validation.validate_company_provider",
-            # Bank details mandatory with Default Payment Means Code 30.
-            "einvoice_erpgulf.core.validation.validate_company_bank_details",
         ],
     },
     "Sales Invoice": {

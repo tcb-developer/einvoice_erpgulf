@@ -156,14 +156,21 @@ def marmin_note(text):
     return " ".join(re.sub(r"[^A-Za-z0-9 ]+", " ", text or "").split())
 
 
+def collection_term_payment_means_code(term):
+    """Payment Means Code mapped on a Payment Collection Term, or ""."""
+    if not term or not frappe.get_meta("Payment Collection Term").has_field("custom_payment_means_code"):
+        return ""
+    return (frappe.db.get_value("Payment Collection Term", term, "custom_payment_means_code") or "").strip()
+
+
 def document_payment_means_code(doc):
     """Payment Means Code chosen for this document: the Sales Invoice's own
-    Payment Means Code (filled from the Company's Default Payment Means Code
-    and editable, 01 Dec 2026); when empty and the invoice has no Payments
-    rows, the Company default. "" leaves it to the Payments table."""
+    Payment Means Code (filled from its Payment Collection Term and editable,
+    01 Dec 2026); when empty and the invoice has no Payments rows, the one
+    mapped on the Payment Collection Term. "" leaves it to the Payments table."""
     value = (doc.get("custom_payment_means_code") or "").strip()
     if not value and not any(row.get("mode_of_payment") for row in doc.get("payments") or []):
-        value = (frappe.db.get_value("Company", doc.company, "custom_default_payment_means_code") or "").strip()
+        value = collection_term_payment_means_code(doc.get("custom_payment_collection_terms"))
     return value.partition(" - ")[0].strip()
 
 
@@ -196,13 +203,17 @@ def payment_means_problem(doc):
         return None
     if code not in MARMIN_APPROVED_PAYMENT_MEANS_CODES or code in ("49", "54", "55"):
         return _("Payment Means Code {0} cannot be sent on the e-invoice. Choose another one.").format(code)
-    if code == "30" and not company_payee_iban(doc.company):
-        return _(
-            "Payment Means Code 30 - Credit transfer needs the company's bank IBAN. "
-            "Fill IBAN under Bank Details for Credit Transfer in the E-Invoicing tab of "
-            "Company {0} (the section shows when Default Payment Means Code is 30 - Credit "
-            "transfer), or choose another Payment Means Code."
-        ).format(frappe.utils.get_link_to_form("Company", doc.company))
+    if code == "30":
+        from einvoice_erpgulf.core.validation import missing_company_bank_details
+
+        missing = missing_company_bank_details(doc.company)
+        if missing:
+            return _(
+                "Payment Means Code 30 - Credit transfer prints the company's bank details "
+                "and sends them on the e-invoice, but these are empty under Bank Details for "
+                "Credit Transfer in the E-Invoicing tab of Company {0}:<br>&bull; {1}<br>Fill "
+                "them on the Company, or choose another Payment Means Code on this invoice."
+            ).format(frappe.utils.get_link_to_form("Company", doc.company), "<br>&bull; ".join(missing))
     return None
 
 
