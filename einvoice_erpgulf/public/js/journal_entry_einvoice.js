@@ -218,8 +218,8 @@ async function einv_je_clear_item_ledger(frm, previous_item) {
 }
 
 // On save: when the VAT amount (or the VAT Category) does not fit the entry,
-// a confirmation pop-up shows the correct values. Yes applies them before the
-// save; No saves the entry as it is (the submit check still applies).
+// a confirmation pop-up shows the suggested values. Yes applies them before the
+// save; Ignore saves the entry as it is (the submit check still applies).
 function einv_je_vat_correction(frm) {
     if (!einv_je_is_credit_note(frm) || frm.doc.docstatus !== 0 || !frm.get_field("custom_einvoice_item")) {
         return;
@@ -243,11 +243,10 @@ function einv_je_vat_correction(frm) {
                 ? `<p>${__("VAT is {0}% of the ledger amount {1}.", [fix.rate, money(fix.net)])}</p>`
                 : "";
             const message =
-                `<p>${__("The VAT on this credit note does not look right. Apply the correct values?")}</p>` +
+                `<p>${__("The VAT on this credit note does not look right. Apply the suggested values?")}</p>` +
                 `<table class="table table-bordered table-sm"><thead><tr><th></th><th>${__("Current")}</th>` +
-                `<th>${__("Correct")}</th></tr></thead><tbody>${rows}</tbody></table>` +
-                basis +
-                `<p class="text-muted small">${__("No saves the entry as it is.")}</p>`;
+                `<th>${__("Suggested")}</th></tr></thead><tbody>${rows}</tbody></table>` +
+                basis;
             return new Promise((resolve) => {
                 let answered = false;
                 const dialog = frappe.confirm(
@@ -268,7 +267,10 @@ function einv_je_vat_correction(frm) {
                         resolve();
                     }
                 );
-                dialog && dialog.set_title && dialog.set_title(__("Correct the VAT?"));
+                if (dialog) {
+                    dialog.set_title(__("Correct the VAT?"));
+                    dialog.set_secondary_action_label(__("Ignore"));
+                }
             });
         });
 }
