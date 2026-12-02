@@ -831,7 +831,8 @@ def _print_payment_mode(doc, view):
 def einvoice_summary_block(doc, bank_details=1):
 	"""Below the items table (Finance, 02 Dec 2026): the VAT breakdown by Tax
 	Category (with an e-invoice) and a Payment Details box with the Payment
-	Mode and the company's bank details (every Sales Invoice and credit note).
+	Mode and the company's bank details (every Sales Invoice, credit note and
+	Credit Note Journal Entry).
 	bank_details=0 for formats that print their own bank block (then no box).
 	Empty when there is nothing to show."""
 	try:
@@ -840,7 +841,7 @@ def einvoice_summary_block(doc, bank_details=1):
 			view = None
 		pay = []
 		if cint(bank_details):
-			bank = _company_bank_lines(doc) if doc.get("doctype") == "Sales Invoice" else []
+			bank = _company_bank_lines(doc) if doc.get("doctype") in ("Sales Invoice", "Journal Entry") else []
 			if bank:
 				pay = [(_("Payment Mode"), _print_payment_mode(doc, view))] + [(_(label), value) for label, value in bank]
 		if not view and not pay:
