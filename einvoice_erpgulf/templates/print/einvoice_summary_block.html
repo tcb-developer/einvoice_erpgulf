@@ -1,5 +1,5 @@
 {#- Below the items table: the VAT breakdown by Tax Category (left, only with
-    an e-invoice) and the Payment Details box (right: Payment Mode and the
+    an e-invoice) with the Terms and Conditions under it, and the Payment Details box (right: Payment Mode and the
     company's bank details). One block, kept on one page. Rendered by
     countries/ae/print_details.py einvoice_summary_block(doc, bank_details). -#}
 <table class="einv-summary-block" style="width: 100%; margin-top: 12px; border-collapse: collapse; page-break-inside: avoid;">
@@ -26,6 +26,12 @@
                     {%- endfor %}
                 </tbody>
             </table>
+            {%- endif %}
+            {%- if terms %}
+            <div class="einv-terms" style="margin-top: {{ '14px' if v else '0' }};">
+                <h6><strong>Terms and Conditions</strong></h6>
+                <div class="terms">{{ terms }}</div>
+            </div>
             {%- endif %}
         </td>
         <td style="width: 4%; padding: 0 !important; border: none !important;"></td>

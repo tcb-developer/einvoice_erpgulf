@@ -828,13 +828,15 @@ def _print_payment_mode(doc, view):
 	return f"{code} - {name}" if name else code
 
 
-def einvoice_summary_block(doc, bank_details=1):
+def einvoice_summary_block(doc, bank_details=1, terms=None):
 	"""Below the items table (Finance, 02 Dec 2026): the VAT breakdown by Tax
 	Category (with an e-invoice) and a Payment Details box with the Payment
 	Mode and the company's bank details (every Sales Invoice, credit note and
 	Credit Note Journal Entry).
 	bank_details=0 for formats that print their own bank block (then no box).
-	Empty when there is nothing to show."""
+	terms: the format's Terms and Conditions HTML, printed under the VAT table
+	to fill the left column (the format then skips its own copy; patch
+	einvoice_print_formats_summary_terms). Empty when there is nothing to show."""
 	try:
 		view = einvoice_document_view(doc)
 		if view and not view.breakdown:
@@ -852,7 +854,7 @@ def einvoice_summary_block(doc, bank_details=1):
 
 		return frappe.render_template(
 			SUMMARY_BLOCK_TEMPLATE,
-			{"v": view, "money": money, "percent": _percent, "pay": pay},
+			{"v": view, "money": money, "percent": _percent, "pay": pay, "terms": (terms or "").strip()},
 		)
 	except Exception:
 		frappe.log_error(title="E-invoice print: summary block")
