@@ -723,11 +723,11 @@ BANK_LINES = (
 
 def einvoice_bank_details_html(doc):
 	"""The company's bank details (Company > E-Invoicing > Bank Details for
-	Credit Transfer): on every Sales Invoice, whatever its payment means
-	(Finance, 02 Dec 2026); on a credit note only when its e-invoice was sent
-	with Payment Means Code 30 - Credit transfer. Empty when the Company has
-	no bank details."""
-	if cint(doc.get("is_return")) or doc.get("doctype") != "Sales Invoice":
+	Credit Transfer) on every Sales Invoice and credit note (return), whatever
+	its payment means (Finance, 02 Dec 2026). Other documents only when their
+	e-invoice was sent with Payment Means Code 30 - Credit transfer. Empty
+	when the Company has no bank details."""
+	if doc.get("doctype") != "Sales Invoice":
 		view = einvoice_document_view(doc)
 		if not view or view.header.get("payment_code") != "30":
 			return ""

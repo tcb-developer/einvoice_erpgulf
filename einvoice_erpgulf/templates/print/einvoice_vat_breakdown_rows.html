@@ -1,7 +1,7 @@
 {#- The VAT breakdown by Tax Category as the last rows of the items table's tfoot,
     across its first {{ left_cols }} columns. The e-invoice totals sit in the rows
     above, in place of the format's own totals rows. Beside it, the company's bank
-    details (every Sales Invoice; a credit note only at code 30). Without an
+    details (every Sales Invoice and credit note). Without an
     e-invoice (v is None) only the bank details print. Rendered by
     countries/ae/print_details.py einvoice_vat_breakdown_rows(doc, left_cols, label_cols). -#}
 <tr class="einv-vat-summary-gap">
