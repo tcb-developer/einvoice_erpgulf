@@ -723,11 +723,14 @@ BANK_LINES = (
 
 def einvoice_bank_details_html(doc):
 	"""The company's bank details (Company > E-Invoicing > Bank Details for
-	Credit Transfer) when the e-invoice was sent with Payment Means Code 30 -
-	Credit transfer; empty otherwise (Finance, 01 Dec 2026)."""
-	view = einvoice_document_view(doc)
-	if not view or view.header.get("payment_code") != "30":
-		return ""
+	Credit Transfer): on every Sales Invoice, whatever its payment means
+	(Finance, 02 Dec 2026); on a credit note only when its e-invoice was sent
+	with Payment Means Code 30 - Credit transfer. Empty when the Company has
+	no bank details."""
+	if cint(doc.get("is_return")) or doc.get("doctype") != "Sales Invoice":
+		view = einvoice_document_view(doc)
+		if not view or view.header.get("payment_code") != "30":
+			return ""
 	values = frappe.db.get_value(
 		"Company",
 		doc.company,
@@ -741,6 +744,8 @@ def einvoice_bank_details_html(doc):
 		],
 		as_dict=True,
 	) or {}
+	if not any((values.get(key) or "").strip() for key in ("bank", "account", "iban", "swift")):
+		return ""  # no bank details on the Company (e.g. Oman / Bahrain companies)
 	values["beneficiary"] = values.get("beneficiary") or values.get("company_name")
 	lines = [
 		f"<strong>{escape_html(label)}:</strong> {escape_html((values.get(key) or '').strip())}"
@@ -757,14 +762,17 @@ def einvoice_vat_breakdown_rows(doc, left_cols=5, label_cols=3, bank_details=1):
 	tfoot, across its first left_cols columns (the e-invoice totals are already
 	in the rows above), with the bank details beside it when the e-invoice is
 	a credit transfer (bank_details=0 for formats that print their own bank
-	block). Empty without an e-invoice."""
+	block). Without an e-invoice only the bank details row (if any) prints."""
 	try:
 		view = einvoice_document_view(doc)
+		bank = einvoice_bank_details_html(doc) if cint(bank_details) else ""
 		if not view or not view.breakdown:
-			return ""
+			if not bank:
+				return ""
+			view = None
 
 		def money(value):
-			return fmt_money(value, precision=2, currency=view.currency)
+			return fmt_money(value, precision=2, currency=view.currency if view else doc.get("currency"))
 
 		return frappe.render_template(
 			BREAKDOWN_ROWS_TEMPLATE,
@@ -774,7 +782,7 @@ def einvoice_vat_breakdown_rows(doc, left_cols=5, label_cols=3, bank_details=1):
 				"percent": _percent,
 				"left_cols": cint(left_cols),
 				"label_cols": cint(label_cols),
-				"bank": einvoice_bank_details_html(doc) if cint(bank_details) else "",
+				"bank": bank,
 			},
 		)
 	except Exception:
