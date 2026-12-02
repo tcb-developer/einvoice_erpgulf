@@ -179,10 +179,10 @@ def has_trn(tax_id):
     return len(digits) == 15 and digits.startswith("1")
 
 
-def customer_identifier_missing(customer, endpoint_id):
-    """Buyer identifiers a UAE customer whose Peppol ID is not a TIN still
-    lacks, as labels for the pop-up; [] when nothing is missing or no check
-    applies (Peppol ID empty or a TIN, export endpoint, B2C customer).
+def customer_identifier_missing(customer, endpoint_id, commercial=False):
+    """Buyer identifiers a UAE customer still lacks, as labels for the
+    pop-up; [] when nothing is missing or no check applies (Peppol ID empty,
+    export endpoint, B2C customer, or a TIN on a non-commercial document).
 
     - 9900000097 (deemed supply): the customer's TRN only. PINT AE ibr-135-ae
       needs the buyer TRN for a non-TIN endpoint (exports excepted); Marmin
@@ -190,28 +190,34 @@ def customer_identifier_missing(customer, endpoint_id):
       01 Dec 2026).
     - 9900000098 and any other non-TIN endpoint: TRN and the trade licence
       (type, number, authority), as in the MoF examples and ibr-101-ae.
+    - commercial=True (Commercial Invoice 480 / Commercial Credit Note 81):
+      the trade licence for every customer, a TIN one too (ibr-136-ae;
+      Marmin: "Buyer legal registration identifier is mandatory for out of
+      scope invoices", sandbox 02 Dec 2026).
     An empty identifier type counts as Commercial/Trade license.
     customer is a Customer document or dict."""
     from einvoice_erpgulf.countries.ae.transaction_types import EXPORT_ENDPOINT_ID
 
     endpoint_id = _endpoint_digits(endpoint_id)
-    if (
-        not endpoint_id
-        or is_tin_endpoint(endpoint_id)
-        or endpoint_id == EXPORT_ENDPOINT_ID
-        or customer.get("custom_is_b2c_customer")
-    ):
+    if not endpoint_id or endpoint_id == EXPORT_ENDPOINT_ID or customer.get("custom_is_b2c_customer"):
+        return []
+    tin = is_tin_endpoint(endpoint_id)
+    if tin and not commercial:
         return []
 
     missing = []
-    if endpoint_id != DEEMED_SUPPLY_ENDPOINT_ID:
+    if commercial or endpoint_id != DEEMED_SUPPLY_ENDPOINT_ID:
         id_type = (customer.get("custom_legal_registration_identifier_type") or "").strip()
         number = (customer.get("custom_trade_license_number") or customer.get("trade_licence_no") or "").strip()
         authority = (customer.get("custom_legal_registration_authority") or "").strip()
         if id_type and id_type != TRADE_LICENSE:
             missing.append(_("Legal Registration Identifier Type: select 'Commercial/Trade license' or leave it empty"))
         if not number:
-            missing.append(_("Trade License Number"))
+            missing.append(
+                _("Trade License Number (a Commercial Invoice / Credit Note always needs it)")
+                if commercial
+                else _("Trade License Number")
+            )
         if not authority:
             missing.append(
                 _(
@@ -219,12 +225,21 @@ def customer_identifier_missing(customer, endpoint_id):
                     "e.g. Dubai Department of Economy and Tourism"
                 )
             )
-    if not has_trn(customer.get("tax_id")):
+    if not tin and not has_trn(customer.get("tax_id")):
         missing.append(_("Tax ID (Tax tab): the customer's 15-digit TRN"))
     return missing
 
 
-def customer_einvoice_problems(customer, address_name=None, export=False):
+def is_commercial_document(doc):
+    """Sales Invoice / Sales Order / Quotation that is (or will be) reported as
+    a Commercial Invoice or Commercial Credit Note: the same rule as the
+    e-invoice type code (print_details.is_commercial_invoice)."""
+    from einvoice_erpgulf.countries.ae.print_details import is_commercial_invoice
+
+    return is_commercial_invoice(doc)
+
+
+def customer_einvoice_problems(customer, address_name=None, export=False, commercial=False):
     """What a customer still needs before its e-invoice can be sent, as a
     list of (doctype, name, [missing labels]). Empty when nothing is missing.
     Mirrors what the Marmin adapter needs for the buyer, so a document is
@@ -247,7 +262,9 @@ def customer_einvoice_problems(customer, address_name=None, export=False):
     if not export and _is_uae(address.country):
         # Buyer TRN / trade licence for a Peppol ID that is not a TIN (the
         # newcom e-invoice wrapper checks the same when the e-invoice is sent).
-        identifiers = customer_identifier_missing(frappe.get_doc("Customer", customer), peppol_id)
+        identifiers = customer_identifier_missing(
+            frappe.get_doc("Customer", customer), peppol_id, commercial=commercial
+        )
         if identifiers:
             problems.append(("Customer", customer, identifiers))
     missing = [label for field, label in get_address_required_fields() if not (address.get(field) or "").strip()]
@@ -290,7 +307,13 @@ def validate_customer_einvoice_details(doc, method=None):
     # Export: the Sales Invoice has Transaction Type Exports, or (Quotation /
     # Sales Order, which carry no Transaction Types) the Customer has it.
     export = customer_is_export(customer) or (doc.doctype == "Sales Invoice" and is_export(doc))
-    problems = customer_einvoice_problems(customer, address_name, export=export)
+    commercial = False
+    if not export:
+        try:
+            commercial = is_commercial_document(doc)
+        except Exception:
+            frappe.log_error(title="E-invoice: commercial document check")
+    problems = customer_einvoice_problems(customer, address_name, export=export, commercial=commercial)
     if not problems:
         return
     blocks = "".join(

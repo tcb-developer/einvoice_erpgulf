@@ -138,8 +138,9 @@ def is_commercial_invoice(doc):
 	"""A Sales Invoice that needs no Tax Invoice: issued from Jebel Ali, or
 	every line Exempt or Not subject to VAT. A VAT 5% line mixed with exempt
 	lines keeps it a Tax Invoice (Finance, 30 Nov 2026). Line categories
-	follow vat_category.line_vat_code (Tax Category turns Z into O)."""
-	if doc.get("doctype") != "Sales Invoice":
+	follow vat_category.line_vat_code (Tax Category turns Z into O). A Sales
+	Order or Quotation is judged the same way (customer checks on submit)."""
+	if doc.get("doctype") not in ("Sales Invoice", "Sales Order", "Quotation"):
 		return False
 	if is_jebel_ali_invoice(doc):
 		return True
