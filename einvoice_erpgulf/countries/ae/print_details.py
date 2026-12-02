@@ -31,6 +31,7 @@ throwing.
 import json
 
 import frappe
+from frappe import _
 from frappe.utils import cint, escape_html, flt, fmt_money, formatdate
 
 from einvoice_erpgulf.countries.ae.profile import (
@@ -787,6 +788,73 @@ def einvoice_vat_breakdown_rows(doc, left_cols=5, label_cols=3, bank_details=1):
 		)
 	except Exception:
 		frappe.log_error(title="E-invoice print: VAT breakdown rows")
+		return ""
+
+
+SUMMARY_BLOCK_TEMPLATE = "einvoice_erpgulf/templates/print/einvoice_summary_block.html"
+
+
+def _company_bank_lines(doc):
+	"""[(label, value)] of the Company's bank details for the print, [] when
+	the Company has none (bank, account, IBAN and SWIFT all empty)."""
+	values = frappe.db.get_value(
+		"Company",
+		doc.company,
+		[
+			"company_name",
+			"custom_bank_beneficiary_name as beneficiary",
+			"custom_bank_name as bank",
+			"custom_bank_account_number as account",
+			"custom_payee_iban as iban",
+			"custom_bank_swift_code as swift",
+		],
+		as_dict=True,
+	) or {}
+	if not any((values.get(key) or "").strip() for key in ("bank", "account", "iban", "swift")):
+		return []
+	values["beneficiary"] = values.get("beneficiary") or values.get("company_name")
+	return [(label, (values.get(key) or "").strip()) for label, key in BANK_LINES if (values.get(key) or "").strip()]
+
+
+def _print_payment_mode(doc, view):
+	"""'30 - Credit transfer': the e-invoice's payment means, else the one the
+	invoice would send (its Payment Means Code / Payment Collection Term), else 1."""
+	code = (view.header.get("payment_code") if view else "") or ""
+	if not code:
+		from einvoice_erpgulf.countries.ae.providers.marmin.adapter import document_payment_means_code
+
+		code = document_payment_means_code(doc) or "1"
+	name = PAYMENT_MEANS_NAMES.get(code)
+	return f"{code} - {name}" if name else code
+
+
+def einvoice_summary_block(doc, bank_details=1):
+	"""Below the items table (Finance, 02 Dec 2026): the VAT breakdown by Tax
+	Category (with an e-invoice) and a Payment Details box with the Payment
+	Mode and the company's bank details (every Sales Invoice and credit note).
+	bank_details=0 for formats that print their own bank block (then no box).
+	Empty when there is nothing to show."""
+	try:
+		view = einvoice_document_view(doc)
+		if view and not view.breakdown:
+			view = None
+		pay = []
+		if cint(bank_details):
+			bank = _company_bank_lines(doc) if doc.get("doctype") == "Sales Invoice" else []
+			if bank:
+				pay = [(_("Payment Mode"), _print_payment_mode(doc, view))] + [(_(label), value) for label, value in bank]
+		if not view and not pay:
+			return ""
+
+		def money(value):
+			return fmt_money(value, precision=2, currency=view.currency if view else doc.get("currency"))
+
+		return frappe.render_template(
+			SUMMARY_BLOCK_TEMPLATE,
+			{"v": view, "money": money, "percent": _percent, "pay": pay},
+		)
+	except Exception:
+		frappe.log_error(title="E-invoice print: summary block")
 		return ""
 
 

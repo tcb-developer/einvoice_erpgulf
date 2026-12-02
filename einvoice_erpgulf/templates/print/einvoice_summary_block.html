@@ -1,0 +1,50 @@
+{#- Below the items table: the VAT breakdown by Tax Category (left, only with
+    an e-invoice) and the Payment Details box (right: Payment Mode and the
+    company's bank details). One block, kept on one page. Rendered by
+    countries/ae/print_details.py einvoice_summary_block(doc, bank_details). -#}
+<table class="einv-summary-block" style="width: 100%; margin-top: 12px; border-collapse: collapse; page-break-inside: avoid;">
+    <tr style="page-break-inside: avoid;">
+        <td style="width: 56%; vertical-align: top; padding: 0 !important; border: none !important;">
+            {%- if v %}
+            <table class="table-doc" style="width: 100%; height: auto;">
+                <thead>
+                    <tr>
+                        <th class="text-left">VAT Category</th>
+                        <th class="text-right">Taxable Amount</th>
+                        <th class="text-center">VAT Rate</th>
+                        <th class="text-right">VAT Amount</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {%- for g in v.breakdown %}
+                    <tr>
+                        <td>{{ g.name }} ({{ g.code }})</td>
+                        <td class="text-right">{{ money(g.taxable) }}</td>
+                        <td class="text-center">{{ percent(g.percent) }}</td>
+                        <td class="text-right">{{ money(g.vat) }}</td>
+                    </tr>
+                    {%- endfor %}
+                </tbody>
+            </table>
+            {%- endif %}
+        </td>
+        <td style="width: 4%; padding: 0 !important; border: none !important;"></td>
+        <td style="width: 40%; vertical-align: top; padding: 0 !important; border: none !important;">
+            {%- if pay %}
+            <table class="table-doc einv-payment-details" style="width: 100%; height: auto;">
+                <thead>
+                    <tr><th colspan="2" class="text-left">Payment Details</th></tr>
+                </thead>
+                <tbody>
+                    {%- for label, value in pay %}
+                    <tr>
+                        <td style="width: 38%; white-space: nowrap;">{{ label }}</td>
+                        <td style="word-break: break-word;">{{ value }}</td>
+                    </tr>
+                    {%- endfor %}
+                </tbody>
+            </table>
+            {%- endif %}
+        </td>
+    </tr>
+</table>

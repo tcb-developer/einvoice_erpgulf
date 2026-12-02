@@ -109,6 +109,7 @@ jinja = {
         "einvoice_erpgulf.countries.ae.print_details.einvoice_totals",
         "einvoice_erpgulf.countries.ae.print_details.einvoice_vat_breakdown_rows",
         "einvoice_erpgulf.countries.ae.print_details.einvoice_bank_details_html",
+        "einvoice_erpgulf.countries.ae.print_details.einvoice_summary_block",
     ],
 }
 
