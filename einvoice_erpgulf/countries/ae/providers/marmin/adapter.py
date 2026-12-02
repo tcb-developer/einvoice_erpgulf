@@ -20,6 +20,7 @@ from einvoice_erpgulf.countries.ae.profile import (
     transaction_type_flags as _marmin_transaction_type_flags,
     vat_category_code as _marmin_vat_category_code,
 )
+from einvoice_erpgulf.countries.ae.vat_category import apply_tax_category, default_vat_label
 from einvoice_erpgulf.countries.ae.providers.marmin.transaction_details import (
     add_transaction_details as _marmin_add_transaction_details,
 )
@@ -556,7 +557,7 @@ class MarminAdapter(BaseAdapter):
 
     def _build_invoice_payload(self, doc):
         """Maps a Sales Invoice to Marmin's flat JSON shape"""
-        default_vat_category = doc.custom_vat_category
+        default_vat_category = default_vat_label(doc)
         default_vat_rate = _marmin_default_vat_rate(doc)
         default_exemption_label = doc.custom_vat_exemption_reason_code
 
@@ -581,6 +582,7 @@ class MarminAdapter(BaseAdapter):
             ],
         }
         self._add_document_charges(payload, doc, default_vat_category, default_exemption_label)
+        apply_tax_category(payload, doc)
         _marmin_commercial_out_of_scope(payload, payload["invoice_type_code"])
         _marmin_add_transaction_details(payload, doc)
         return payload
@@ -624,7 +626,7 @@ class MarminAdapter(BaseAdapter):
 
     def _build_credit_note_payload(self, doc):
         """Maps a return Sales Invoice to Marmin's credit note """
-        default_vat_category = doc.custom_vat_category
+        default_vat_category = default_vat_label(doc)
         default_vat_rate = _marmin_default_vat_rate(doc)
         default_exemption_label = doc.custom_vat_exemption_reason_code
 
@@ -663,6 +665,7 @@ class MarminAdapter(BaseAdapter):
             payload["discrepancy_response"] = reason_code
 
         self._add_document_charges(payload, doc, default_vat_category, default_exemption_label)
+        apply_tax_category(payload, doc)
         _marmin_commercial_out_of_scope(payload, payload["credit_note_type_code"])
         _marmin_add_transaction_details(payload, doc)
 

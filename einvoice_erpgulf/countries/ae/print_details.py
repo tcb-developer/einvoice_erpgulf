@@ -137,13 +137,17 @@ def is_jebel_ali_invoice(doc):
 def is_commercial_invoice(doc):
 	"""A Sales Invoice that needs no Tax Invoice: issued from Jebel Ali, or
 	every line Exempt or Not subject to VAT. A VAT 5% line mixed with exempt
-	lines keeps it a Tax Invoice (Finance, 30 Nov 2026)."""
+	lines keeps it a Tax Invoice (Finance, 30 Nov 2026). Line categories
+	follow vat_category.line_vat_code (Tax Category turns Z into O)."""
 	if doc.get("doctype") != "Sales Invoice":
 		return False
 	if is_jebel_ali_invoice(doc):
 		return True
+	from einvoice_erpgulf.countries.ae.vat_category import default_vat_label, line_vat_code
+
+	default_label = default_vat_label(doc)
 	codes = {
-		_template_category(row.get("item_tax_template"), doc.get("custom_vat_category"))[0]
+		line_vat_code(doc, _template_category(row.get("item_tax_template"), default_label)[0])
 		for row in doc.get("items") or []
 	}
 	return bool(codes) and codes <= NO_TAX_INVOICE_CODES
