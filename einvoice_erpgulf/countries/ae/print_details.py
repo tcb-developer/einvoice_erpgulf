@@ -780,3 +780,35 @@ def einvoice_vat_breakdown_rows(doc, left_cols=5, label_cols=3, bank_details=1):
 	except Exception:
 		frappe.log_error(title="E-invoice print: VAT breakdown rows")
 		return ""
+
+
+# ------------------------------------------------------ credit note print
+NUMERIC_FIELDTYPES = {"Currency", "Float", "Int", "Percent"}
+
+
+def _flip_negative_values(row):
+	"""Negative numbers of one document or child row become positive (in place)."""
+	for df in row.meta.fields:
+		if df.fieldtype in NUMERIC_FIELDTYPES:
+			value = row.get(df.fieldname)
+			if isinstance(value, (int, float)) and value < 0:
+				row.set(df.fieldname, -value)
+
+
+def credit_note_print_without_minus(doc, method=None, print_settings=None):
+	"""Sales Invoice before_print: a UAE credit note (return) prints its
+	quantities and amounts without minus signs (FTA, Finance 02 Dec 2026).
+	Only the copy being printed changes; nothing is saved. The e-invoice view
+	is worked out first, from the real values."""
+	if not cint(doc.get("is_return")) or doc.get("docstatus") == 2:
+		return
+	if frappe.get_cached_value("Company", doc.company, "country") != "United Arab Emirates":
+		return
+	try:
+		einvoice_document_view(doc)
+	except Exception:
+		frappe.log_error(title="E-invoice print: credit note view")
+	_flip_negative_values(doc)
+	for table in doc.meta.get_table_fields():
+		for row in doc.get(table.fieldname) or []:
+			_flip_negative_values(row)

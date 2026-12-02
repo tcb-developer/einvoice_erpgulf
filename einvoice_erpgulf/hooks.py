@@ -167,6 +167,8 @@ doc_events = {
             "einvoice_erpgulf.core.credit_note_rate.warn_lower_credit_note_rates",
         ],
         "before_cancel": "einvoice_erpgulf.core.validation.block_cancel_if_reported",
+        # UAE credit note prints without minus signs (FTA).
+        "before_print": "einvoice_erpgulf.countries.ae.print_details.credit_note_print_without_minus",
     },
     # The customer's e-invoice details are checked before the order stage too.
     "Quotation": {
