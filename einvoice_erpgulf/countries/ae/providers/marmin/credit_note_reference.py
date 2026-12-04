@@ -13,13 +13,25 @@ so the invoice is found from the documents the credit note came from:
    picked on the request.
 4. The Sales Order line: the invoice that billed it, only where exactly one
    invoice did.
+5. SRR 2023 method (SRR -> Stock Reconciliation -> Delivery Note -> Return
+   Delivery Note -> Credit Note): the Delivery Note is a new one that was
+   never invoiced, so steps 2-4 find nothing. The original invoice number
+   typed on the SRR (Invoice No) is used: carried to the credit note's SRR
+   Invoice No, else read from the SRR directly (Finance, 04 Dec 2026).
+   An invoice in the system gives number and date; an older invoice that is
+   not in the system gives its number only (PINT AE ibr-055-ae needs the
+   preceding invoice number; the date is optional; Marmin sandbox accepted
+   it, 04 Dec 2026).
 
 Only submitted, non-return invoices of the same company and customer are
 kept. Nothing here changes the credit note or the books: the result is used
 only in the e-invoice payload.
 """
 
+import re
+
 import frappe
+from frappe.utils import cint
 
 
 def original_invoices(doc):
@@ -33,7 +45,74 @@ def original_invoices(doc):
             or _from_sales_return_request(doc)
             or _from_sales_orders(doc)
         )
-    return _valid_invoices(doc, names)
+    found = _valid_invoices(doc, names)
+    if not found and not doc.get("return_against"):
+        found = _valid_invoices(doc, srr_invoice_numbers(doc))
+    return found
+
+
+def original_invoice_references(doc):
+    """billing_reference entries for the e-invoice: [{"id", "issue_date"}]
+    for the original invoices in the system, else [{"id"}] for the SRR
+    Invoice No(s) that are not in the system (older invoices). An SRR number
+    that is in the system but for another customer or company is not used."""
+    found = original_invoices(doc)
+    if found:
+        return [{"id": inv.name, "issue_date": str(inv.posting_date)} for inv in found]
+    if doc.get("return_against"):
+        return []
+    return [{"id": number} for number in srr_invoice_numbers(doc) if not frappe.db.exists("Sales Invoice", number)]
+
+
+SRR_FIELD = "custom_srr_invoice_no"
+INVOICE_NO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9/_.-]*[A-Za-z0-9]|[A-Za-z0-9]")
+
+
+def clean_invoice_numbers(text):
+    """'INV-2026-00192- ' -> ['INV-2026-00192']; several numbers may be
+    separated by commas, semicolons, slashes with spaces or spaces."""
+    return list(dict.fromkeys(INVOICE_NO_RE.findall(text or "")))
+
+
+def srr_name(doc):
+    """The Sales Return Request of a credit note: its own Sales Return Id,
+    else the Return Delivery Note's, else that Delivery Note's original's."""
+    name = (doc.get("custom_sales_return_id") or "").strip()
+    if name:
+        return name
+    for dn in sorted({row.get("delivery_note") for row in doc.get("items") or [] if row.get("delivery_note")}):
+        values = frappe.db.get_value("Delivery Note", dn, ["custom_sales_return_id", "return_against"], as_dict=True) or {}
+        name = (values.get("custom_sales_return_id") or "").strip()
+        if not name and values.get("return_against"):
+            name = (frappe.db.get_value("Delivery Note", values.return_against, "custom_sales_return_id") or "").strip()
+        if name:
+            return name
+    return ""
+
+
+def srr_invoice_no(doc):
+    """The SRR's Invoice No (free text) for this credit note, or ""."""
+    name = srr_name(doc)
+    if not name or not frappe.db.exists("DocType", "Sales Return Request"):
+        return ""
+    return (frappe.db.get_value("Sales Return Request", name, "invoice_no") or "").strip()
+
+
+def srr_invoice_numbers(doc):
+    """Invoice numbers from the credit note's SRR Invoice No, else from the
+    SRR directly (a credit note made before the field existed)."""
+    return clean_invoice_numbers(doc.get(SRR_FIELD) or srr_invoice_no(doc))
+
+
+def fill_srr_invoice_no(doc, method=None):
+    """Sales Invoice before_validate: a credit note made through an SRR
+    carries the SRR's Invoice No (Finance, 04 Dec 2026). A value already
+    there (e.g. corrected by hand) is kept."""
+    if not cint(doc.get("is_return")) or not doc.meta.has_field(SRR_FIELD) or doc.get(SRR_FIELD):
+        return
+    value = srr_invoice_no(doc)
+    if value:
+        doc.set(SRR_FIELD, value)
 
 
 GOODS_RETURNED_REASON = "DL8.61.1.D"

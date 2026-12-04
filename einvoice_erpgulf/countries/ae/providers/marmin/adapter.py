@@ -653,7 +653,7 @@ class MarminAdapter(BaseAdapter):
         from einvoice_erpgulf.countries.ae.providers.marmin.credit_note_reference import (
             GOODS_RETURNED_REASON,
             goods_returned,
-            original_invoices,
+            original_invoice_references,
         )
 
         # Marmin requires a reason. The one chosen on the credit note wins;
@@ -685,19 +685,18 @@ class MarminAdapter(BaseAdapter):
         if note:
             payload["note"] = note
 
-        originals = original_invoices(doc)
-        if originals:
-            payload["billing_reference"] = [
-                {"id": inv.name, "issue_date": str(inv.posting_date)} for inv in originals
-            ]
+        references = original_invoice_references(doc)
+        if references:
+            payload["billing_reference"] = references
         elif reason_code != "VD":
             frappe.throw(
                 _(
                     "Credit note {0}: the original Sales Invoice could not be found. "
-                    "Marmin needs the number and date of the invoice being corrected. "
-                    "Set Return Against, or create the credit note from the Return "
-                    "Delivery Note or Sales Return Request of an invoice in the system. "
-                    "Only reason VD (volume discount) can go without it."
+                    "Marmin needs the number of the invoice being corrected. Set Return "
+                    "Against, or create the credit note from the Return Delivery Note or "
+                    "Sales Return Request of an invoice; for a Sales Return Request, fill "
+                    "its Invoice No (or SRR Invoice No on this credit note). Only reason "
+                    "VD (volume discount) can go without it."
                 ).format(doc.name),
                 title=_("Original invoice not found"),
             )

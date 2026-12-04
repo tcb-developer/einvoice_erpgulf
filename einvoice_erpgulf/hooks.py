@@ -159,7 +159,11 @@ doc_events = {
     },
     "Sales Invoice": {
         # A new invoice without Transaction Types takes the customer's.
-        "before_validate": "einvoice_erpgulf.countries.ae.transaction_types.apply_customer_transaction_types",
+        "before_validate": [
+            "einvoice_erpgulf.countries.ae.transaction_types.apply_customer_transaction_types",
+            # SRR 2023 credit notes carry the SRR's Invoice No.
+            "einvoice_erpgulf.countries.ae.providers.marmin.credit_note_reference.fill_srr_invoice_no",
+        ],
         "validate": "einvoice_erpgulf.countries.ae.transaction_types.set_transaction_type_code",
         "on_submit": "einvoice_erpgulf.core.submit_sales.generate_and_send_einvoice",
         "before_submit": [
