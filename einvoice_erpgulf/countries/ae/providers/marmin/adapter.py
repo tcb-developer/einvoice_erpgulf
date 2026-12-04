@@ -1227,7 +1227,10 @@ class MarminAdapter(BaseAdapter):
        
         # party_tax_scheme carries a UAE TRN only. A customer registered in
         # another country (e.g. a Bahrain VAT number) has none to send.
-        if customer_doc.tax_id and country_code == "AE":
+        # An export (Transaction Type "Exports") sends no buyer TRN: it is
+        # optional there (PINT AE ibr-135-ae), and a foreign tax number would
+        # be rejected as a UAE VAT number.
+        if customer_doc.tax_id and country_code == "AE" and not is_export(doc):
             party["party_tax_scheme"] = {
                 "company_id": customer_doc.tax_id,
                 "tax_scheme": "VAT",
