@@ -218,6 +218,9 @@ def payment_means_problem(doc):
     return None
 
 
+# Seconds to wait for Marmin on a GET (token, document, status logs).
+MARMIN_HTTP_TIMEOUT = 60
+
 MARMIN_ENDPOINT_SCHEME_ID_UAE = DEFAULT_ENDPOINT_SCHEME
 
 # Purchase debit note (return Purchase Invoice) = Marmin "self-billed credit
@@ -269,7 +272,7 @@ class MarminAdapter(BaseAdapter):
             MARMIN_VERSION_HEADER: MARMIN_API_VERSION,
         }
 
-        response = requests.get(url, params={"client_id": client_id}, headers=headers)
+        response = requests.get(url, params={"client_id": client_id}, headers=headers, timeout=MARMIN_HTTP_TIMEOUT)
 
         if not response.ok:
             frappe.throw(
@@ -347,7 +350,7 @@ class MarminAdapter(BaseAdapter):
         url = f"{base_url}/api/business-profiles/{business_profile_id}"
         headers = self.get_auth_headers()
 
-        response = requests.get(url, headers=headers)
+        response = requests.get(url, headers=headers, timeout=MARMIN_HTTP_TIMEOUT)
         if response.status_code == 200:
             return {"status": "success", "response": response.json()}
 
@@ -382,7 +385,7 @@ class MarminAdapter(BaseAdapter):
         url = f"{base_url}/api/{resource}/{document_id}/peppol-status-logs"
         headers = self.get_auth_headers()
 
-        response = requests.get(url, headers=headers)
+        response = requests.get(url, headers=headers, timeout=MARMIN_HTTP_TIMEOUT)
         try:
             body = response.json()
         except Exception:
@@ -443,7 +446,7 @@ class MarminAdapter(BaseAdapter):
         url = f"{base_url}/api/{resource}/{document_id}/xml"
         headers = self.get_auth_headers()
 
-        response = requests.get(url, headers=headers)
+        response = requests.get(url, headers=headers, timeout=MARMIN_HTTP_TIMEOUT)
         if response.status_code == 200:
             return response.text
 
@@ -464,7 +467,7 @@ class MarminAdapter(BaseAdapter):
         url = f"{base_url}/api/{resource}/{document_id}/download-pdf"
         headers = self.get_auth_headers()
 
-        response = requests.get(url, headers=headers)
+        response = requests.get(url, headers=headers, timeout=MARMIN_HTTP_TIMEOUT)
         if response.status_code == 200:
             return response.content
 
@@ -1431,10 +1434,43 @@ def marmin_webhook_listener():
         return {"received": False, "error": "signature verification failed"}
 
     
+    # Acknowledge at once (Marmin: answer within seconds, heavy work async,
+    # 03 Dec 2026): keep the event, then refresh the status in the background.
+    log = frappe.get_doc(
+        {
+            "doctype": "E-Invoice Webhook Log",
+            "webhook_response": raw_body.decode("utf-8", errors="replace"),
+            "document_id": resource_id,
+            "participant_id": profile_id,
+            "event_type": event_type,
+        }
+    ).insert(ignore_permissions=True)
+    if resource_id:
+        frappe.enqueue(
+            "einvoice_erpgulf.countries.ae.providers.marmin.adapter.process_marmin_webhook_event",
+            queue="short",
+            enqueue_after_commit=True,
+            log_name=log.name,
+            settings_name=settings_name,
+        )
+    frappe.db.commit()  # nosemgrep: frappe-manual-commit
+
+    return {"received": True, "queued": bool(resource_id)}
+
+
+def process_marmin_webhook_event(log_name, settings_name):
+    """Background job for one Marmin webhook event: find the document by its
+    Marmin document ID, fetch its Peppol status logs and store the reporting
+    status on the log row and the document."""
+    log = frappe.get_doc("E-Invoice Webhook Log", log_name)
+    resource_id = log.document_id
+    if not resource_id:
+        return
+
     sales_invoice_row = frappe.db.get_value(
         "Sales Invoice", {"custom_document_id": resource_id}, ["name", "is_return"], as_dict=True
     )
-    purchase_invoice_row = frappe.db.get_value(
+    purchase_invoice_row = None if sales_invoice_row else frappe.db.get_value(
         "Purchase Invoice", {"custom_document_id": resource_id}, ["name", "is_return"], as_dict=True
     )
     purchase_invoice_name = purchase_invoice_row.name if purchase_invoice_row else None
@@ -1454,59 +1490,29 @@ def marmin_webhook_listener():
         resource_path = "sales-credit-notes"
     else:
         resource_path = "sales-invoices"
-    adapter = MarminAdapter(settings)
+
+    adapter = MarminAdapter(frappe.get_doc("E-Invoice Provider Settings", settings_name))
     reporting_status = None
     try:
         base_url = adapter.get_base_url()
         url = f"{base_url}/api/{resource_path}/{resource_id}/peppol-status-logs"
-        response = requests.get(url, headers=adapter.get_auth_headers())
+        response = requests.get(url, headers=adapter.get_auth_headers(), timeout=MARMIN_HTTP_TIMEOUT)
         try:
             status_log_body = response.json()
         except Exception:
             status_log_body = response.text
         if isinstance(status_log_body, list):
-            reporting_status = MarminAdapter._reporting_status_from_status_logs(
-                status_log_body
-            )
+            reporting_status = MarminAdapter._reporting_status_from_status_logs(status_log_body)
     except Exception:
         frappe.log_error(frappe.get_traceback(), "Marmin Webhook Status Refetch Error")
 
-    frappe.get_doc(
-        {
-            "doctype": "E-Invoice Webhook Log",
-            "webhook_response": raw_body.decode("utf-8", errors="replace"),
-            "document_id": resource_id,
-            "participant_id": profile_id,
-            "event_type": event_type,
-            "reporting_status": reporting_status,
-        }
-    ).insert(ignore_permissions=True)
-
-    if resource_id and reporting_status:
-        if sales_invoice_row:
-            frappe.db.set_value(
-                "Sales Invoice",
-                sales_invoice_row.name,
-                "custom_reporting_status",
-                reporting_status,
-            )
-
-        if purchase_invoice_name:
-            frappe.db.set_value(
-                "Purchase Invoice",
-                purchase_invoice_name,
-                "custom_reporting_status",
-                reporting_status,
-            )
-
-        if journal_entry_name:
-            frappe.db.set_value(
-                "Journal Entry",
-                journal_entry_name,
-                "custom_reporting_status",
-                reporting_status,
-            )
-
+    if not reporting_status:
+        return
+    frappe.db.set_value("E-Invoice Webhook Log", log_name, "reporting_status", reporting_status)
+    if sales_invoice_row:
+        frappe.db.set_value("Sales Invoice", sales_invoice_row.name, "custom_reporting_status", reporting_status)
+    if purchase_invoice_name:
+        frappe.db.set_value("Purchase Invoice", purchase_invoice_name, "custom_reporting_status", reporting_status)
+    if journal_entry_name:
+        frappe.db.set_value("Journal Entry", journal_entry_name, "custom_reporting_status", reporting_status)
     frappe.db.commit()  # nosemgrep: frappe-manual-commit
-
-    return {"received": True, "processed": True}
