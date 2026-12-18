@@ -1,5 +1,6 @@
 {
  "actions": [],
+ "allow_import": 1,
  "allow_rename": 1,
  "autoname": "field:provider_name",
  "creation": "2026-09-08 14:49:06.016250",
@@ -306,7 +307,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-10-06 14:21:08.547165",
+ "modified": "2026-12-18 12:10:00.000000",
  "modified_by": "Administrator",
  "module": "E-Invoice",
  "name": "E-Invoice Provider Settings",
@@ -318,6 +319,7 @@
    "delete": 1,
    "email": 1,
    "export": 1,
+   "import": 1,
    "print": 1,
    "read": 1,
    "report": 1,

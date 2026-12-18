@@ -14,3 +14,4 @@ einvoice_erpgulf.patches.tax_category_vat_category
 einvoice_erpgulf.patches.einvoice_print_formats_summary_block
 einvoice_erpgulf.patches.einvoice_print_formats_summary_terms
 einvoice_erpgulf.patches.einvoice_document_id_index
+einvoice_erpgulf.patches.provider_settings_allow_import
