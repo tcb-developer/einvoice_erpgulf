@@ -4,13 +4,17 @@
  "docstatus": 0,
  "doctype": "Page",
  "idx": 0,
- "modified": "2026-04-17 20:04:52.547682",
+ "modified": "2026-12-18 16:35:00.000000",
  "modified_by": "Administrator",
  "module": "E-Invoice",
  "name": "e-invoice-dashboard",
  "owner": "Administrator",
  "page_name": "e-invoice-dashboard",
- "roles": [],
+ "roles": [
+  {
+   "role": "System Manager"
+  }
+ ],
  "script": null,
  "standard": "Yes",
  "style": null,
