@@ -148,6 +148,24 @@ def rejection_reason(status_response):
 	return REJECTED_NO_REASON
 
 
+FORM_NO_REASON = (
+	"The e-invoicing network did not send a reason. Use Get Document Status to fetch the latest details."
+)
+
+
+@frappe.whitelist()
+def get_failure_reason(name):
+	"""Reason shown on a Sales Invoice whose reporting failed or was rejected, else None."""
+	frappe.has_permission("Sales Invoice", "read", name, throw=True)
+	row = frappe.db.get_value(
+		"Sales Invoice", name, ["custom_reporting_status", "custom_document_status_response"], as_dict=True
+	)
+	if not row or (row.custom_reporting_status or "").lower() not in REJECTED_STATUSES:
+		return None
+	reason = rejection_reason(row.custom_document_status_response)
+	return FORM_NO_REASON if reason == REJECTED_NO_REASON else reason
+
+
 # ---------------------------------------------------------------- email
 def get_recipients():
 	settings = frappe.get_single(SETTINGS)

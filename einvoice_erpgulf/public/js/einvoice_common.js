@@ -157,3 +157,36 @@ function einvoice_render_status_ribbon(frm) {
         frm.refresh_field(field);
     });
 }
+
+// Sales Invoice whose reporting failed or was rejected: the reason from the
+// stored network status log, in a light red box above the form tabs.
+function einvoice_render_failure_reason(frm) {
+    const $layout = $(frm.layout && frm.layout.wrapper);
+    $layout.children(".einvoice-fail-reason").remove();
+    const reporting = (frm.doc.custom_reporting_status || "").toLowerCase();
+    if (frm.is_new() || !["failed", "rejected"].includes(reporting)) {
+        return;
+    }
+    const name = frm.doc.name;
+    Promise.all([
+        einvoice_ui_labels(frm.doc.company),
+        frappe.xcall("einvoice_erpgulf.core.failure_notification.get_failure_reason", { name: name }),
+    ])
+        .then(([labels, reason]) => {
+            if (!reason || frm.doc.name !== name) {
+                return;
+            }
+            const authority = (labels && labels.authority) || "Tax Authority";
+            const title = authority + (reporting === "rejected" ? " Rejected" : " Failed");
+            $layout.children(".einvoice-fail-reason").remove();
+            $(
+                '<div class="einvoice-fail-reason" role="alert" style="margin:0 0 12px;padding:10px 14px;' +
+                    "border-radius:8px;border:1px solid var(--red-200, #fbd5d5);" +
+                    'background:var(--red-50, #fff5f5);color:var(--red-800, #9b1c1c);font-size:var(--text-md, 13px);line-height:1.45">' +
+                    '<div style="font-weight:600">' + frappe.utils.escape_html(__(title)) + "</div>" +
+                    "<div>" + __("Reason") + ": " + frappe.utils.escape_html(reason) + "</div>" +
+                    "</div>"
+            ).prependTo($layout);
+        })
+        .catch(() => {});
+}
