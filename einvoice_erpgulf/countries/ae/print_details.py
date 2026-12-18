@@ -407,7 +407,12 @@ def _saved_payload(doc):
 	)
 	if not file_name:
 		return None
-	return json.loads(frappe.get_doc("File", file_name).get_content())
+	try:
+		return json.loads(frappe.get_doc("File", file_name).get_content())
+	except (OSError, ValueError):
+		# File record without its file on disk (e.g. a site copied without
+		# its private files) or unreadable JSON: build the payload again.
+		return None
 
 
 def _built_payload(doc):

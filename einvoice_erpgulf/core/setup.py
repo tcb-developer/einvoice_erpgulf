@@ -76,6 +76,9 @@ def after_migrate():
 		from einvoice_erpgulf.countries.ae.providers.marmin.credit_note_items import ensure_credit_note_items
 
 		ensure_credit_note_items()
+	from einvoice_erpgulf.core.print_format_sync import after_migrate as sync_print_formats
+
+	sync_print_formats()
 
 
 after_install = after_migrate
