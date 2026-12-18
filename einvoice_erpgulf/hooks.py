@@ -151,6 +151,12 @@ doctype_list_js = {
 # =====================================================================
 # Document events
 # =====================================================================
+# "Cancel All" on a document with submitted linked documents cancels those
+# first; the e-invoice cancel checks run before that (core/cancel_guard.py).
+override_whitelisted_methods = {
+    "frappe.desk.form.linked_with.get_submitted_linked_docs": "einvoice_erpgulf.core.cancel_guard.get_submitted_linked_docs",
+}
+
 doc_events = {
     "Company": {
         "validate": [
