@@ -145,12 +145,14 @@ def validate_accredited_service_provider(doc, method=None):
 
 
 def get_address_required_fields():
+    # Email is optional (Newcom, 18 Dec 2026): neither Marmin nor the FTA
+    # needs it - the e-invoice reaches the buyer over Peppol, and the Marmin
+    # sandbox accepted an invoice without a buyer email (05 Nov 2026).
     return [
         ("address_line1", _("Address Line 1")),
         ("city", _("City")),
         ("pincode", _("Postal Code")),
         ("country", _("Country")),
-        ("email_id", _("Email Address")),
         ("phone", _("Phone")),
     ]
 

@@ -1212,7 +1212,7 @@ class MarminAdapter(BaseAdapter):
             "party_name": customer_doc.customer_name,
             "endpoint_id": endpoint_id,
             "endpoint_scheme_id": MARMIN_ENDPOINT_SCHEME_ID_UAE,
-            "email": address_data.email_id,
+            "email": (address_data.email_id or "").strip() or None,  # optional; empty is sent as null
             "postal_address": {
                 "street_name": address_data.address_line1,
                 "additional_street_name": address_data.address_line2,
