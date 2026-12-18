@@ -46,7 +46,8 @@ def get_columns():
 		{"fieldname": "document_type", "label": _("Document Type"), "fieldtype": "Data", "width": 130},
 	]
 	for fieldname, label, _condition in COUNTS:
-		columns.append({"fieldname": fieldname, "label": _(label), "fieldtype": "Int", "width": 135})
+		width = 150 if fieldname == "rejected" else 135
+		columns.append({"fieldname": fieldname, "label": _(label), "fieldtype": "Int", "width": width})
 	columns += [
 		{"fieldname": "not_reported", "label": _("Not Reported Yet"), "fieldtype": "Int", "width": 140},
 		{"fieldname": "amount", "label": _("Submitted Amount"), "fieldtype": "Currency", "options": "currency", "width": 160},
@@ -85,6 +86,108 @@ def get_data(company, from_date, to_date, only_gaps=False):
 			continue
 		data.append(row)
 	return data
+
+
+# ---------------------------------------------------------------- drawer
+NOT_REPORTED_CONDITION = "lower(ifnull(si.custom_reporting_status, '')) != 'reported'"
+DRAWER_LIMIT = 500
+
+
+def _bucket_condition(bucket):
+	if bucket == "not_reported":
+		return NOT_REPORTED_CONDITION
+	for fieldname, _label, condition in COUNTS:
+		if fieldname == bucket:
+			return condition
+	frappe.throw(_("Unknown column {0}.").format(bucket))
+
+
+def _bucket_label(bucket):
+	if bucket == "not_reported":
+		return _("Not Reported Yet")
+	return next(_(label) for fieldname, label, _c in COUNTS if fieldname == bucket)
+
+
+def _note(row):
+	"""Short explanation for an invoice that still needs work."""
+	from einvoice_erpgulf.core.failure_notification import (
+		REJECTED_STATUSES,
+		STUCK_REASON,
+		rejection_reason,
+		submit_failure_reason,
+	)
+
+	reporting = (row.custom_reporting_status or "").lower()
+	if reporting in REJECTED_STATUSES:
+		return rejection_reason(row.custom_document_status_response)
+	if row.custom_einvoice_status == "Not Submitted":
+		return submit_failure_reason(row.custom_submit_response)
+	if row.custom_einvoice_status == "Queued":
+		return STUCK_REASON if row.modified < frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-1) else _(
+			"Waiting in the send queue."
+		)
+	if row.custom_einvoice_status == "Success" and reporting != "reported":
+		return _("Accepted by the provider, waiting for the FTA to confirm.")
+	if not row.custom_einvoice_status:
+		return _("Submitted while e-invoicing was off, or before go-live.")
+	return ""
+
+
+@frappe.whitelist()
+def get_invoices(company, from_date, to_date, bucket, posting_date=None, is_return=None):
+	"""Invoices behind one number of the report (the drawer). posting_date and
+	is_return empty = the Total row (whole date range, both document types)."""
+	frappe.has_permission("Sales Invoice", "read", throw=True)
+	condition = _bucket_condition(bucket)
+	values = {"company": company, "from_date": getdate(from_date), "to_date": getdate(to_date)}
+	extra = ""
+	if posting_date:
+		extra += " and si.posting_date = %(posting_date)s"
+		values["posting_date"] = getdate(posting_date)
+	if is_return not in (None, ""):
+		extra += " and si.is_return = %(is_return)s"
+		values["is_return"] = 1 if frappe.utils.cint(is_return) else 0
+
+	where = f"""
+		si.docstatus = 1 and si.company = %(company)s
+		and si.posting_date between %(from_date)s and %(to_date)s
+		{extra} and ({condition})"""
+	total = frappe.db.sql(f"select count(*) from `tabSales Invoice` si where {where}", values)[0][0]
+	rows = frappe.db.sql(
+		f"""
+		select si.name, si.customer, si.customer_name, si.posting_date, si.grand_total, si.currency,
+			si.is_return, si.return_against, si.custom_einvoice_status, si.custom_reporting_status,
+			si.custom_document_id, si.custom_einvoice_send_attempts, si.custom_einvoice_next_retry,
+			si.custom_submit_response, si.custom_document_status_response, si.modified
+		from `tabSales Invoice` si
+		where {where}
+		order by si.posting_date desc, si.name desc
+		limit {DRAWER_LIMIT}
+		""",
+		values,
+		as_dict=True,
+	)
+	invoices = []
+	for row in rows:
+		invoices.append(
+			{
+				"name": row.name,
+				"customer": row.customer,
+				"customer_name": row.customer_name,
+				"posting_date": row.posting_date,
+				"grand_total": row.grand_total,
+				"currency": row.currency,
+				"document_type": _("Credit Note") if row.is_return else _("Invoice"),
+				"return_against": row.return_against,
+				"einvoice_status": row.custom_einvoice_status or "",
+				"reporting_status": (row.custom_reporting_status or "").lower(),
+				"document_id": row.custom_document_id if (row.custom_document_id or "").upper() != "NOT SUBMITTED" else "",
+				"attempts": frappe.utils.cint(row.custom_einvoice_send_attempts),
+				"next_retry": row.custom_einvoice_next_retry,
+				"note": _note(row),
+			}
+		)
+	return {"label": _bucket_label(bucket), "total": total, "shown": len(invoices), "invoices": invoices}
 
 
 def _message():
