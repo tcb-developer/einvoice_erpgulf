@@ -27,7 +27,7 @@ frappe.query_reports["E-Invoice Sales Status Report"] = {
 			fieldname: "status",
 			label: __("Status"),
 			fieldtype: "Select",
-			options: "\nreported\nfailed\nNot Submitted\nCancelled\n",
+			options: "\nreported\nSuccess\nfailed\nNot Submitted\nCancelled\n",
 			default: "Valid"
 		}
 	],
