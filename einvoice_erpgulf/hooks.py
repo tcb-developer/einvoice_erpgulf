@@ -221,6 +221,11 @@ fixtures = [
 # Scheduler
 # =====================================================================
 scheduler_events = {
+    # Long queue on purpose: the e-invoice sends run on the default queue,
+    # and this email must still go out when that queue is stuck.
+    "hourly_long": [
+        "einvoice_erpgulf.core.failure_notification.send_failed_einvoice_email",
+    ],
     "cron": {
         "* * * * *": [
             "einvoice_erpgulf.core.webhook.update_webhook_logs",

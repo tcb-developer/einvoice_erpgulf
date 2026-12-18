@@ -36,8 +36,53 @@ frappe.ui.form.on("Sales Invoice", {
                 __("E-Invoice")
             );
         }
+
+        add_failure_email_button(frm);
     }
 });
+
+// Hourly failed e-invoice email: a System Manager can stop (or restart)
+// listing this invoice in it.
+function add_failure_email_button(frm) {
+    const is_manager = frappe.session.user === "Administrator" || frappe.user.has_role("System Manager");
+    if (!is_manager || frm.doc.docstatus !== 1) return;
+
+    const excluded = !!frm.doc.custom_einvoice_exclude_failure_email;
+    const failing =
+        ["Not Submitted", "Queued"].includes(frm.doc.custom_einvoice_status) ||
+        ["failed", "rejected"].includes((frm.doc.custom_reporting_status || "").toLowerCase());
+    if (!excluded && !failing) return;
+
+    const label = excluded ? __("Include in Failure Email") : __("Exclude from Failure Email");
+    const question = excluded
+        ? __("List this invoice again in the hourly failed e-invoice email?")
+        : __("Stop listing this invoice in the hourly failed e-invoice email?");
+
+    frm.add_custom_button(
+        label,
+        () => {
+            frappe.confirm(question, () => {
+                frappe.call({
+                    method: "einvoice_erpgulf.core.failure_notification.set_failure_email_exclusion",
+                    args: { invoice_name: frm.doc.name, exclude: excluded ? 0 : 1 },
+                    freeze: true,
+                    callback(r) {
+                        if (!r.exc) {
+                            frappe.show_alert({
+                                message: r.message
+                                    ? __("Excluded from the failure email")
+                                    : __("Included in the failure email"),
+                                indicator: "green",
+                            });
+                            frm.reload_doc();
+                        }
+                    },
+                });
+            });
+        },
+        __("E-Invoice")
+    );
+}
 frappe.ui.form.on("Sales Invoice", {
     refresh: function (frm) {
         // Only an invoice that has a Document ID can be asked for its status

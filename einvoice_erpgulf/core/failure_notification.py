@@ -1,0 +1,272 @@
+"""Hourly email of Sales Invoices without an e-invoice (Newcom, 18 Dec 2026).
+
+One combined email goes to the enabled users in E-Invoice Settings > Send To.
+It lists every submitted Sales Invoice of an e-invoicing Company that
+- was not accepted by the provider (E-Invoice Status "Not Submitted" after at
+  least one send attempt), or
+- was accepted but then rejected / failed on the network (Reporting Status
+  "rejected" or "failed"), or
+- is stuck: still "Queued" more than STUCK_AFTER_MINUTES after it was
+  submitted. The 5-minute retry job re-queues a Queued invoice after 10
+  minutes, so this only happens when the background workers are stopped.
+  The submit time is the invoice's modified time (the e-invoice status
+  writes do not change it); a later edit only delays the alert.
+with the reason. The job runs as hourly_long (long queue) so it still runs
+when the default queue, which sends the e-invoices, is stuck. An invoice keeps appearing every hour until its e-invoice is
+created, or until a System Manager excludes it from the Sales Invoice
+(E-Invoice > Exclude from Failure Email).
+"""
+
+import json
+import re
+
+import frappe
+from frappe import _
+from frappe.utils import add_to_date, cint, escape_html, fmt_money, formatdate, get_url_to_form, now_datetime
+
+SETTINGS = "E-Invoice Settings"
+EXCLUDE_FIELD = "custom_einvoice_exclude_failure_email"
+REJECTED_STATUSES = ("rejected", "failed")
+STUCK_AFTER_MINUTES = 60
+MAX_ROWS = 200
+REASON_LENGTH = 300
+FAIL_WORDS = ("fail", "reject", "error", "invalid")
+
+NO_REASON = "No reason was recorded. Open the invoice and use E-Invoice > Send Invoice to try again."
+REJECTED_NO_REASON = "Rejected on the e-invoicing network. Open the invoice and use E-Invoice > Get Status for details."
+STUCK_REASON = (
+	"Waiting to be sent for more than 1 hour. The background jobs that send e-invoices may be stopped: "
+	"ask IT to check the server, then use E-Invoice > Send Invoice."
+)
+
+
+# ---------------------------------------------------------------- invoices
+def get_failed_invoices():
+	"""Submitted Sales Invoices without an e-invoice, oldest first."""
+	companies = frappe.get_all("Company", filters={"custom_einvoice_enabled": 1}, pluck="name")
+	if not companies:
+		return []
+	exclude_condition = (
+		f"and ifnull(`{EXCLUDE_FIELD}`, 0) = 0" if frappe.db.has_column("Sales Invoice", EXCLUDE_FIELD) else ""
+	)
+	rows = frappe.db.sql(
+		f"""
+		select name, company, customer, customer_name, posting_date, grand_total, currency, is_return,
+			custom_einvoice_status, custom_reporting_status, custom_einvoice_send_attempts,
+			custom_einvoice_next_retry, custom_submit_response, custom_document_status_response,
+			modified
+		from `tabSales Invoice`
+		where docstatus = 1
+			and company in %(companies)s
+			{exclude_condition}
+			and (
+				(custom_einvoice_status = 'Not Submitted' and ifnull(custom_einvoice_send_attempts, 0) > 0)
+				or lower(ifnull(custom_reporting_status, '')) in %(rejected)s
+				or (custom_einvoice_status = 'Queued' and modified < %(stuck_before)s)
+			)
+		order by posting_date, name
+		""",
+		{
+			"companies": companies,
+			"rejected": REJECTED_STATUSES,
+			"stuck_before": add_to_date(now_datetime(), minutes=-STUCK_AFTER_MINUTES),
+		},
+		as_dict=True,
+	)
+	for row in rows:
+		row.rejected = (row.custom_reporting_status or "").lower() in REJECTED_STATUSES
+		row.stuck = not row.rejected and row.custom_einvoice_status == "Queued"
+		if row.rejected:
+			row.reason = rejection_reason(row.custom_document_status_response)
+		elif row.stuck:
+			row.reason = STUCK_REASON
+		else:
+			row.reason = submit_failure_reason(row.custom_submit_response)
+	return rows
+
+
+# ---------------------------------------------------------------- reasons
+def _clean(text):
+	text = re.sub(r"<[^>]+>", " ", str(text or ""))
+	text = re.sub(r"\s+", " ", text).strip()
+	if len(text) > REASON_LENGTH:
+		text = text[: REASON_LENGTH - 3].rstrip() + "..."
+	return text
+
+
+def _field_label(key):
+	return str(key).replace("_", " ").strip().capitalize()
+
+
+def _messages(value, key=None):
+	"""Flatten a provider error body ({"errors": {...}}, lists, "message") into short lines."""
+	if isinstance(value, dict):
+		lines = []
+		for k, v in value.items():
+			if k in ("status", "status_code", "code", "success", "timestamp", "path", "trace"):
+				continue
+			child_key = None if k in ("errors", "error", "message", "detail", "details", "title", "msg") else k
+			lines.extend(_messages(v, child_key))
+		return lines
+	if isinstance(value, list):
+		lines = []
+		for v in value:
+			lines.extend(_messages(v, key))
+		return lines
+	if value in (None, "", True, False):
+		return []
+	text = _clean(value)
+	return [f"{_field_label(key)}: {text}" if key else text]
+
+
+def submit_failure_reason(response_text):
+	"""Readable reason from the stored provider response (JSON or plain text)."""
+	text = (response_text or "").strip()
+	if not text:
+		return NO_REASON
+	try:
+		body = json.loads(text)
+	except (ValueError, TypeError):
+		return _clean(text)
+	lines = list(dict.fromkeys(_messages(body)))  # keep order, drop repeats
+	return _clean("; ".join(lines)) or _clean(text)
+
+
+def rejection_reason(status_response):
+	"""Message of the last failure event in the stored status log, if any."""
+	try:
+		events = json.loads(status_response or "null")
+	except (ValueError, TypeError):
+		events = None
+	if isinstance(events, list):
+		for event in reversed(events):
+			if not isinstance(event, dict):
+				continue
+			words = f"{event.get('event') or ''} {event.get('message') or ''}".lower()
+			if any(w in words for w in FAIL_WORDS):
+				return _clean(event.get("message") or _field_label(event.get("event")))
+	return REJECTED_NO_REASON
+
+
+# ---------------------------------------------------------------- email
+def get_recipients():
+	settings = frappe.get_single(SETTINGS)
+	if not cint(settings.send_failure_email):
+		return []
+	emails = []
+	for row in settings.failure_email_users or []:
+		if cint(row.enabled) and row.user and frappe.db.get_value("User", row.user, "enabled"):
+			email = row.email or frappe.db.get_value("User", row.user, "email")
+			if email and email not in emails:
+				emails.append(email)
+	return emails
+
+
+def _cell(value, extra=""):
+	return f'<td style="padding:6px 8px;border-bottom:1px solid #e5e7eb;vertical-align:top;{extra}">{value}</td>'
+
+
+def build_email(rows):
+	stuck = sum(1 for r in rows if r.stuck)
+	rejected = sum(1 for r in rows if r.rejected)
+	not_sent = len(rows) - stuck - rejected
+	shown = rows[:MAX_ROWS]
+
+	head = "".join(
+		f'<th style="padding:6px 8px;text-align:left;background:#f3f4f6;border-bottom:1px solid #d1d5db;">{h}</th>'
+		for h in (_("Invoice"), _("Customer"), _("Date"), _("Amount"), _("Problem"), _("Reason"))
+	)
+	body = []
+	for r in shown:
+		kind = _("Credit Note") if cint(r.is_return) else _("Invoice")
+		link = f'<a href="{get_url_to_form("Sales Invoice", r.name)}">{escape_html(r.name)}</a><br><span style="color:#6b7280;">{kind}</span>'
+		if r.stuck:
+			problem = f'<span style="color:#7c3aed;font-weight:600;">{_("Stuck in queue")}</span>'
+			problem += f'<br><span style="color:#6b7280;">{_("since {0}").format(frappe.utils.format_datetime(r.modified, "dd-MM-yyyy HH:mm"))}</span>'
+		elif r.rejected:
+			problem = f'<span style="color:#b91c1c;font-weight:600;">{_("Rejected / failed")}</span>'
+		else:
+			problem = f'<span style="color:#b45309;font-weight:600;">{_("Not sent")}</span>'
+			problem += f'<br><span style="color:#6b7280;">{_("{0} attempt(s)").format(cint(r.custom_einvoice_send_attempts))}'
+			if r.custom_einvoice_next_retry:
+				problem += "<br>" + _("retrying automatically")
+			problem += "</span>"
+		body.append(
+			"<tr>"
+			+ _cell(link, "white-space:nowrap;")
+			+ _cell(escape_html(r.customer_name or r.customer or ""))
+			+ _cell(formatdate(r.posting_date), "white-space:nowrap;")
+			+ _cell(fmt_money(r.grand_total, currency=r.currency), "white-space:nowrap;text-align:right;")
+			+ _cell(problem, "white-space:nowrap;")
+			+ _cell(escape_html(r.reason))
+			+ "</tr>"
+		)
+
+	more = ""
+	if len(rows) > len(shown):
+		more = "<p>" + _("{0} more invoices are not shown. See the E-Invoice Sales Status Report.").format(
+			len(rows) - len(shown)
+		) + "</p>"
+
+	summary = _("{0} submitted Sales Invoice(s) do not have an e-invoice yet: {1} not sent, {2} rejected or failed on the network.").format(
+		len(rows), not_sent, rejected
+	)
+	if stuck:
+		summary += " " + _("{0} are stuck waiting to be sent: please ask IT to check the server's background jobs.").format(stuck)
+	message = f"""
+<div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#111827;">
+	<p>{summary}</p>
+	<p>{_("Please fix the reason, then open the invoice and use E-Invoice &gt; Send Invoice.")}</p>
+	<table style="border-collapse:collapse;width:100%;font-size:12px;">
+		<thead><tr>{head}</tr></thead>
+		<tbody>{''.join(body)}</tbody>
+	</table>
+	{more}
+	<p style="color:#6b7280;font-size:11px;">{_("This email is sent every hour while any invoice is listed. A System Manager can remove an invoice from it on the Sales Invoice: E-Invoice &gt; Exclude from Failure Email. Recipients are set in E-Invoice Settings.")}</p>
+</div>"""
+	subject = _("E-Invoice: {0} Sales Invoice(s) need attention").format(len(rows))
+	return subject, message
+
+
+def send_failed_einvoice_email():
+	"""Scheduled hourly (hooks.py). Queues one email; nothing when there is
+	nothing to report or nobody to tell."""
+	if not frappe.db.exists("DocType", SETTINGS):
+		return None
+	recipients = get_recipients()
+	if not recipients:
+		return None
+	rows = get_failed_invoices()
+	if not rows:
+		return None
+	subject, message = build_email(rows)
+	frappe.sendmail(
+		recipients=recipients,
+		subject=subject,
+		message=message,
+		reference_doctype=SETTINGS,
+		reference_name=SETTINGS,
+	)
+	return {"recipients": recipients, "invoices": len(rows), "sent_at": now_datetime()}
+
+
+# ---------------------------------------------------------------- exclude button
+@frappe.whitelist(methods=["POST"])
+def set_failure_email_exclusion(invoice_name, exclude):
+	"""Sales Invoice button: stop (or restart) listing this invoice in the
+	hourly email. System Manager only (Administrator has every role)."""
+	frappe.only_for("System Manager")
+	exclude = 1 if cint(exclude) else 0
+	doc = frappe.get_doc("Sales Invoice", invoice_name)
+	doc.check_permission("read")
+	if doc.docstatus != 1:
+		frappe.throw(_("Only a submitted Sales Invoice can be changed here."))
+	if cint(doc.get(EXCLUDE_FIELD)) == exclude:
+		return exclude
+	doc.db_set(EXCLUDE_FIELD, exclude, update_modified=False)
+	doc.add_comment(
+		"Info",
+		_("Excluded from the hourly failed e-invoice email") if exclude
+		else _("Included again in the hourly failed e-invoice email"),
+	)
+	return exclude

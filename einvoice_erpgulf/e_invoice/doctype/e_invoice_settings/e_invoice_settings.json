@@ -1,0 +1,101 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-18 13:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "issingle": 1,
+ "field_order": [
+  "failure_email_section",
+  "send_failure_email",
+  "failure_email_help",
+  "failure_email_users",
+  "sender_section",
+  "sender_help",
+  "last_sender_started_on",
+  "last_sender_finished_on",
+  "column_break_sender",
+  "last_sender_result"
+ ],
+ "fields": [
+  {
+   "fieldname": "failure_email_section",
+   "fieldtype": "Section Break",
+   "label": "Failed E-Invoice Email"
+  },
+  {
+   "default": "1",
+   "fieldname": "send_failure_email",
+   "fieldtype": "Check",
+   "label": "Send Failed E-Invoice Email"
+  },
+  {
+   "fieldname": "failure_email_help",
+   "fieldtype": "HTML",
+   "options": "<p class=\"text-muted small\">Every hour, one email lists every submitted Sales Invoice whose e-invoice was not created or was rejected, with the reason. An invoice stays in the email until its e-invoice is created, or until a System Manager excludes it from the Sales Invoice (E-Invoice &gt; Exclude from Failure Email).</p>"
+  },
+  {
+   "depends_on": "send_failure_email",
+   "fieldname": "failure_email_users",
+   "fieldtype": "Table",
+   "label": "Send To",
+   "options": "E-Invoice Notification User"
+  },
+  {
+   "fieldname": "sender_section",
+   "fieldtype": "Section Break",
+   "label": "Send Pending E-Invoices"
+  },
+  {
+   "fieldname": "sender_help",
+   "fieldtype": "HTML",
+   "options": "<p class=\"text-muted small\">The <b>Send Pending E-Invoices</b> button (top right) sends, in the background, every submitted Sales Invoice that is still waiting to be sent (new or stuck) or is waiting for an automatic retry. Invoices that failed because of wrong data are not sent again here: fix the data, then use E-Invoice &gt; Send Invoice on the invoice. Only one run can be active at a time.</p>"
+  },
+  {
+   "fieldname": "last_sender_started_on",
+   "fieldtype": "Datetime",
+   "label": "Last Run Started On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_sender_finished_on",
+   "fieldtype": "Datetime",
+   "label": "Last Run Finished On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_sender",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "last_sender_result",
+   "fieldtype": "Small Text",
+   "label": "Last Run Result",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-18 13:45:00.000000",
+ "modified_by": "Administrator",
+ "module": "E-Invoice",
+ "name": "E-Invoice Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
