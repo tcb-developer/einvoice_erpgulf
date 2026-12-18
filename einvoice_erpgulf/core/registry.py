@@ -105,6 +105,10 @@ def country_code_of(company):
 def get_ui_labels(company: str):
 	"""Labels the forms need (authority short name, provider wording), plus
 	whether e-invoicing is switched on for the company."""
+	# Countries without e-invoicing (e.g. Bahrain) get no labels and no
+	# message: get_profile would show "not set up" on every invoice form.
+	if frappe.db.get_value("Company", company, "country") not in _countries():
+		return {}
 	try:
 		labels = dict(get_profile(company).ui_labels())
 		labels["einvoice_enabled"] = bool(
