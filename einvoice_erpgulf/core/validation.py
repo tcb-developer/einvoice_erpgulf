@@ -148,12 +148,15 @@ def get_address_required_fields():
     # Email is optional (Newcom, 18 Dec 2026): neither Marmin nor the FTA
     # needs it - the e-invoice reaches the buyer over Peppol, and the Marmin
     # sandbox accepted an invoice without a buyer email (05 Nov 2026).
+    # Phone is optional for the buyer too (Newcom, 19 Dec 2026): the Marmin
+    # sales payload never sends the buyer's telephone. The seller's phone is
+    # still required (Company address, checked by the Marmin adapter), and a
+    # Supplier address still needs one (see validate_party_address).
     return [
         ("address_line1", _("Address Line 1")),
         ("city", _("City")),
         ("pincode", _("Postal Code")),
         ("country", _("Country")),
-        ("phone", _("Phone")),
     ]
 
 def _is_uae(country):
@@ -370,6 +373,9 @@ def validate_party_address(doc):
 
     address = frappe.get_doc("Address", address_name)
     missing = [label for field, label in get_address_required_fields() if not (address.get(field) or "").strip()]
+    # A supplier's telephone goes on the purchase e-invoice's seller block.
+    if not (address.get("phone") or "").strip():
+        missing.append(_("Phone"))
 
     # Emirate only for UAE addresses
     if (address.country or "").strip().lower() in ("united arab emirates", "uae") and not (
