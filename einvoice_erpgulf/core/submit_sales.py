@@ -132,16 +132,37 @@ def _response_text(response_data):
     return str(response_data)
 
 
-def _show_response_popup(status_code, response_data):
-    html = """
-        <p><b>HTTP Status:</b> {status_code}</p>
-        <pre style="white-space:pre-wrap;background:#f6f8fa;padding:12px;
-            border-radius:6px;max-height:400px;overflow:auto;font-size:12px;">{response}</pre>
-        """.format(
-        status_code=status_code,
+def _show_response_popup(status_code, response_data, doc=None):
+    raw = """<pre style="white-space:pre-wrap;background:var(--subtle-fg, #f6f8fa);padding:12px;
+            border-radius:6px;max-height:400px;overflow:auto;font-size:12px;">{response}</pre>""".format(
         response=frappe.utils.escape_html(_response_text(response_data)),
     )
-    frappe.msgprint(html, title="E-Invoice Response", wide=True)
+    if status_code is not None and status_code < 400:
+        frappe.msgprint(
+            "<p><b>HTTP Status:</b> {0}</p>{1}".format(status_code, raw),
+            title="E-Invoice Response", wide=True,
+        )
+        return
+    # Not accepted: the reasons in plain words first, the raw answer folded.
+    from einvoice_erpgulf.core.failure_notification import reason_lines
+
+    items = [row.item_code for row in doc.get("items") or []] if doc else None
+    lines = reason_lines(_response_text(response_data), items)
+    reasons = "".join("<li>{0}</li>".format(frappe.utils.escape_html(line)) for line in lines)
+    html = """
+        <p>{lead}</p>
+        <ul style="padding-left:18px;display:flex;flex-direction:column;gap:6px">{reasons}</ul>
+        <p style="color:var(--text-muted)">{after}</p>
+        <details><summary style="cursor:pointer;color:var(--text-muted)">{tech} ({code})</summary>{raw}</details>
+        """.format(
+        lead=_("The e-invoice was not created. The provider gave these reasons:"),
+        reasons=reasons or "<li>{0}</li>".format(_("No reason was given.")),
+        after=_("Fix them on the invoice or its customer, then use E-Invoice > Send Invoice again."),
+        tech=_("Technical details"),
+        code=status_code if status_code is not None else _("no answer"),
+        raw=raw,
+    )
+    frappe.msgprint(html, title=_("E-Invoice not created"), indicator="red", wide=True)
 
 
 def queue_einvoice_send(doc):
@@ -298,7 +319,7 @@ def _send_einvoice(invoice_name, interactive):
         return result
 
     if interactive:
-        _show_response_popup(status_code, response_data)
+        _show_response_popup(status_code, response_data, doc)
     response_text = _response_text(response_data)
 
     # The provider already has this invoice number: keep its e-invoice.

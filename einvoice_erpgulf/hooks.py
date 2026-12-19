@@ -7,7 +7,11 @@ app_license = "mit"
 required_apps = ["erpnext"]
 
 
-app_include_js = "/assets/einvoice_erpgulf/js/erpgulf_credits.js"
+app_include_js = [
+    "/assets/einvoice_erpgulf/js/erpgulf_credits.js",
+    # Force Submit button of the Sales Invoice e-invoice pre-check pop-up.
+    "/assets/einvoice_erpgulf/js/einvoice_force_submit.js",
+]
 
 # =====================================================================
 # COUNTRIES
@@ -173,8 +177,10 @@ doc_events = {
         "validate": "einvoice_erpgulf.countries.ae.transaction_types.set_transaction_type_code",
         "on_submit": "einvoice_erpgulf.core.submit_sales.generate_and_send_einvoice",
         "before_submit": [
-            "einvoice_erpgulf.core.validation.validate_accredited_service_provider",
-            "einvoice_erpgulf.countries.ae.transaction_types.validate_transaction_type_details",
+            # Every e-invoice check at once, in one pop-up with Force Submit
+            # (replaces validate_accredited_service_provider and
+            # validate_transaction_type_details for Sales Invoice).
+            "einvoice_erpgulf.core.precheck.validate_sales_invoice_einvoice",
             "einvoice_erpgulf.core.credit_note_rate.warn_lower_credit_note_rates",
         ],
         "before_cancel": "einvoice_erpgulf.core.validation.block_cancel_if_reported",

@@ -304,21 +304,7 @@ def validate_customer_einvoice_details(doc, method=None):
     meeting). Only for companies with e-invoicing switched on."""
     if not frappe.db.get_value("Company", doc.company, "custom_einvoice_enabled"):
         return
-    customer, address_name = _document_customer(doc)
-    if not customer:
-        return
-    from einvoice_erpgulf.countries.ae.transaction_types import customer_is_export, is_export
-
-    # Export: the Sales Invoice has Transaction Type Exports, or (Quotation /
-    # Sales Order, which carry no Transaction Types) the Customer has it.
-    export = customer_is_export(customer) or (doc.doctype == "Sales Invoice" and is_export(doc))
-    commercial = False
-    if not export:
-        try:
-            commercial = is_commercial_document(doc)
-        except Exception:
-            frappe.log_error(title="E-invoice: commercial document check")
-    problems = customer_einvoice_problems(customer, address_name, export=export, commercial=commercial)
+    customer, problems = document_customer_problems(doc)
     if not problems:
         return
     blocks = "".join(
@@ -334,6 +320,26 @@ def validate_customer_einvoice_details(doc, method=None):
         ).format(_(doc.doctype), frappe.bold(customer), blocks),
         title=_("E-Invoice details missing"),
     )
+
+
+def document_customer_problems(doc):
+    """(customer, problems) for a selling document: what its customer still
+    lacks for the e-invoice (see customer_einvoice_problems)."""
+    customer, address_name = _document_customer(doc)
+    if not customer:
+        return None, []
+    from einvoice_erpgulf.countries.ae.transaction_types import customer_is_export, is_export
+
+    # Export: the Sales Invoice has Transaction Type Exports, or (Quotation /
+    # Sales Order, which carry no Transaction Types) the Customer has it.
+    export = customer_is_export(customer) or (doc.doctype == "Sales Invoice" and is_export(doc))
+    commercial = False
+    if not export:
+        try:
+            commercial = is_commercial_document(doc)
+        except Exception:
+            frappe.log_error(title="E-invoice: commercial document check")
+    return customer, customer_einvoice_problems(customer, address_name, export=export, commercial=commercial)
 
 
 def validate_payment_means(doc):

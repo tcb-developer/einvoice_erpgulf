@@ -152,11 +152,26 @@ def validate_transaction_type_details(doc, method=None):
 	listed in one message; nothing is checked for a normal sale (00000000)."""
 	from einvoice_erpgulf.countries.ae.profile import transaction_type_flags
 
-	flags = transaction_type_flags(doc)
-	if flags == "00000000":
-		return
 	if not frappe.db.get_value("Company", doc.company, "custom_einvoice_enabled"):
 		return  # no e-invoice for this company, nothing goes to Marmin
+	flags, problems = transaction_type_problems(doc)
+	if problems:
+		frappe.throw(
+			frappe._("This invoice cannot be submitted yet. The Transaction Types selected ({0}) need these details on the e-invoice:").format(flags)
+			+ "<ul>" + "".join(f"<li>{p}</li>" for p in problems) + "</ul>"
+			+ frappe._("Fill them and submit again, or remove the Transaction Type if it does not apply."),
+			title=frappe._("E-Invoice details missing"),
+		)
+
+
+def transaction_type_problems(doc):
+	"""(flags, [problem]) for the Transaction Types picked on the invoice;
+	no problems for a normal sale (00000000)."""
+	from einvoice_erpgulf.countries.ae.profile import transaction_type_flags
+
+	flags = transaction_type_flags(doc)
+	if flags == "00000000":
+		return flags, []
 	problems = []
 
 	if flags[0] == "1":  # Free Trade Zone
@@ -190,10 +205,4 @@ def validate_transaction_type_details(doc, method=None):
 	if flags[7] == "1":  # Exports
 		problems += [frappe._("Exports: {0}").format(p) for p in _address_problems(doc.get("shipping_address_name"), frappe._("delivery location"), True)]
 
-	if problems:
-		frappe.throw(
-			frappe._("This invoice cannot be submitted yet. The Transaction Types selected ({0}) need these details on the e-invoice:").format(flags)
-			+ "<ul>" + "".join(f"<li>{p}</li>" for p in problems) + "</ul>"
-			+ frappe._("Fill them and submit again, or remove the Transaction Type if it does not apply."),
-			title=frappe._("E-Invoice details missing"),
-		)
+	return flags, problems

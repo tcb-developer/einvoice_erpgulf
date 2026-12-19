@@ -8,6 +8,7 @@ import json
 import frappe
 import requests
 from frappe import _
+from frappe.utils import flt
 from datetime import timedelta
 from einvoice_erpgulf.core.base import BaseAdapter
 from einvoice_erpgulf.core.codes import country_code_mapping
@@ -67,6 +68,31 @@ def _marmin_commercial_out_of_scope(payload, type_code):
             category["id"] = "O"
             category.pop("tax_exemption_reason_code", None)
             category.pop("tax_exemption_reason", None)
+
+
+def _marmin_commercial_problems(payload, doc):
+    """Submit pre-check: Marmin's rule for a Commercial Invoice / Commercial
+    Credit Note (480 / 81): every line and charge E or O with 0% VAT."""
+    from einvoice_erpgulf.core import precheck as pc
+    from einvoice_erpgulf.core.error_text import humanize_error
+
+    type_code = payload.get("invoice_type_code") or payload.get("credit_note_type_code")
+    if type_code not in COMMERCIAL_TYPE_CODES:
+        return []
+    rule = "For {0} type code {1}, tax category must be one of E or O".format(
+        "credit note" if doc.is_return else "invoice", type_code
+    )
+    items = [row.item_code for row in doc.items]
+    problems = []
+    for key, path in (("document_lines", "document_lines[{0}]"), ("charges", "charges[{0}]")):
+        for index, line in enumerate(payload.get(key) or []):
+            category = line.get("classified_tax_category") or line.get("tax_category") or {}
+            if not isinstance(category, dict):
+                continue
+            if category.get("id") not in ("E", "O") or flt(category.get("percent")):
+                group = pc.ITEMS if key == "document_lines" else pc.OTHER
+                problems.append((group, humanize_error(path.format(index), rule, items)))
+    return problems
 
 
 def _marmin_purchase_invoice_type_code(doc):
@@ -543,6 +569,69 @@ class MarminAdapter(BaseAdapter):
             response_data = response.text
 
         return response.status_code, response_data
+
+    def einvoice_problems(self, doc, reported_groups=()):
+        """Submit-time dry run of the Sales Invoice / credit note payload,
+        built exactly as it would be sent but never sent. Each part is built
+        on its own so every problem is listed; parts already reported by the
+        common checks (customer, Payment Means) are left out here."""
+        from einvoice_erpgulf.core import precheck as pc
+
+        if doc.doctype != "Sales Invoice":
+            return []
+        problems = []
+        if not self.settings.participant_id:
+            problems.append((pc.SETUP, _(
+                "Business Profile ID (stored in Participant ID) is missing on E-Invoice Provider Settings {0}"
+            ).format(self.settings.name)))
+
+        stubbed = set()
+        parts = (
+            (pc.SELLER, "_build_accounting_supplier_party"),
+            (pc.CUSTOMER, "_build_accounting_customer_party"),
+            (pc.PAYMENT, "_build_payment_means"),
+        )
+        for group, method in parts:
+            if group in reported_groups:
+                stubbed.add(method)
+                continue
+            _value, message = pc.capture(getattr(self, method), doc)
+            if message:
+                problems.append((group, message))
+                stubbed.add(method)
+
+        defaults, message = pc.capture(
+            lambda: (default_vat_label(doc), _marmin_default_vat_rate(doc), doc.custom_vat_exemption_reason_code)
+        )
+        if message:
+            problems.append((pc.OTHER, message))
+            return problems
+        for item in doc.items:
+            _value, message = pc.capture(self._build_invoice_line, item, *defaults)
+            if message:
+                problems.append((pc.ITEMS, _("Row {0} ({1}): {2}").format(item.idx, item.item_code, message)))
+                stubbed.add("_build_invoice_line")
+
+        # The rest of the payload (charges, tax category, transaction details,
+        # credit note reference), with the parts that failed above stubbed out
+        # so their problem is not listed twice.
+        if "_build_invoice_line" in stubbed:
+            return problems  # the document-level steps need valid lines
+        build = self._build_credit_note_payload if doc.is_return else self._build_invoice_payload
+        for method in stubbed:
+            setattr(self, method, lambda *args, **kwargs: {})
+        try:
+            # With stubs, an unexpected error only means a stubbed part was
+            # needed further on: nothing more to learn, nothing to log.
+            payload, message = pc.capture(build, doc, log_errors=not stubbed)
+        finally:
+            for method in stubbed:
+                self.__dict__.pop(method, None)
+        if message:
+            problems.append((pc.OTHER, message))
+        if payload:
+            problems += _marmin_commercial_problems(payload, doc)
+        return problems
 
     def existing_document_id_from_response(self, status_code, response_data):
         """Marmin answers a repeated document number with 409 and the id it
@@ -1110,9 +1199,9 @@ class MarminAdapter(BaseAdapter):
         if country_code == "AE" and not address_data.phone and not as_customer:
             frappe.throw(
                 _(
-                    "Company {0}'s Address has no Phone set - Marmin "
-                    "requires a telephone number on accounting_supplier_party "
-                    "for UAE suppliers."
+                    "Company {0}'s address has no Phone. Marmin needs the "
+                    "seller's phone number on every e-invoice: add it on the "
+                    "Company's address."
                 ).format(company_doc.name)
             )
 

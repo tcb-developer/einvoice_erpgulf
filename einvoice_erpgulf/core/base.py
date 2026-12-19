@@ -24,6 +24,11 @@ class BaseAdapter:
             profile = get_profile(settings.company)
         self.profile = profile
 
+    def einvoice_problems(self, doc, reported_groups=()):
+        """Submit-time dry run (core/precheck.py): [(group, message)] that
+        would stop this document's e-invoice. Nothing is sent. Default: none."""
+        return []
+
     # ---- document building (for providers that take UBL XML) ----
     def build_ubl(self, doc, self_billing=False, supplier=None, customer=None):
         """UBL 2.1 Invoice / CreditNote bytes for ``doc`` per this company's

@@ -81,7 +81,7 @@ def get_failed_invoices():
 		elif row.stuck:
 			row.reason = STUCK_REASON
 		else:
-			row.reason = submit_failure_reason(row.custom_submit_response)
+			row.reason = submit_failure_reason(row.custom_submit_response, invoice_item_codes(row.name))
 	return rows
 
 
@@ -98,38 +98,58 @@ def _field_label(key):
 	return str(key).replace("_", " ").strip().capitalize()
 
 
-def _messages(value, key=None):
-	"""Flatten a provider error body ({"errors": {...}}, lists, "message") into short lines."""
+def _messages(value, key=None, items=None):
+	"""Flatten a provider error body ({"errors": {...}}, lists, "message") into
+	short lines; field paths and rules in plain words (core/error_text.py)."""
+	from einvoice_erpgulf.core.error_text import humanize_error, is_field_path
+
 	if isinstance(value, dict):
 		lines = []
 		for k, v in value.items():
 			if k in ("status", "status_code", "code", "success", "timestamp", "path", "trace"):
 				continue
 			child_key = None if k in ("errors", "error", "message", "detail", "details", "title", "msg") else k
-			lines.extend(_messages(v, child_key))
+			lines.extend(_messages(v, child_key, items))
 		return lines
 	if isinstance(value, list):
 		lines = []
 		for v in value:
-			lines.extend(_messages(v, key))
+			lines.extend(_messages(v, key, items))
 		return lines
 	if value in (None, "", True, False):
 		return []
 	text = _clean(value)
-	return [f"{_field_label(key)}: {text}" if key else text]
+	if key and is_field_path(key):
+		return [humanize_error(key, text, items)]
+	return [humanize_error(None, text) if not key else f"{_field_label(key)}: {text}"]
 
 
-def submit_failure_reason(response_text):
-	"""Readable reason from the stored provider response (JSON or plain text)."""
+def reason_lines(response_text, items=None):
+	"""Readable reasons from a stored provider response, one per line."""
 	text = (response_text or "").strip()
 	if not text:
-		return NO_REASON
+		return []
 	try:
 		body = json.loads(text)
 	except (ValueError, TypeError):
-		return _clean(text)
-	lines = list(dict.fromkeys(_messages(body)))  # keep order, drop repeats
-	return _clean("; ".join(lines)) or _clean(text)
+		return [_clean(text)]
+	lines = list(dict.fromkeys(_messages(body, items=items)))  # keep order, drop repeats
+	return lines or [_clean(text)]
+
+
+def invoice_item_codes(name):
+	return frappe.get_all(
+		"Sales Invoice Item", filters={"parent": name, "parenttype": "Sales Invoice"},
+		pluck="item_code", order_by="idx asc",
+	)
+
+
+def submit_failure_reason(response_text, items=None):
+	"""Readable reason from the stored provider response (JSON or plain text)."""
+	lines = reason_lines(response_text, items)
+	if not lines:
+		return NO_REASON
+	return _clean("; ".join(lines))
 
 
 def rejection_reason(status_response):
@@ -155,15 +175,24 @@ FORM_NO_REASON = (
 
 @frappe.whitelist()
 def get_failure_reason(name):
-	"""Reason shown on a Sales Invoice whose reporting failed or was rejected, else None."""
+	"""Reason shown on a Sales Invoice whose reporting failed or was rejected,
+	or whose e-invoice the provider did not accept (one reason per line), else None."""
 	frappe.has_permission("Sales Invoice", "read", name, throw=True)
 	row = frappe.db.get_value(
-		"Sales Invoice", name, ["custom_reporting_status", "custom_document_status_response"], as_dict=True
+		"Sales Invoice", name,
+		["custom_reporting_status", "custom_document_status_response", "custom_einvoice_status",
+		 "custom_einvoice_send_attempts", "custom_submit_response"],
+		as_dict=True,
 	)
-	if not row or (row.custom_reporting_status or "").lower() not in REJECTED_STATUSES:
+	if not row:
 		return None
-	reason = rejection_reason(row.custom_document_status_response)
-	return FORM_NO_REASON if reason == REJECTED_NO_REASON else reason
+	if (row.custom_reporting_status or "").lower() in REJECTED_STATUSES:
+		reason = rejection_reason(row.custom_document_status_response)
+		return FORM_NO_REASON if reason == REJECTED_NO_REASON else reason
+	if row.custom_einvoice_status == "Not Submitted" and cint(row.custom_einvoice_send_attempts) > 0:
+		lines = reason_lines(row.custom_submit_response, invoice_item_codes(name))
+		return "\n".join(lines) if lines else NO_REASON
+	return None
 
 
 # ---------------------------------------------------------------- email
