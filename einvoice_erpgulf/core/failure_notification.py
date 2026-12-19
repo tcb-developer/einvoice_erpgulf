@@ -106,7 +106,7 @@ def _messages(value, key=None, items=None):
 	if isinstance(value, dict):
 		lines = []
 		for k, v in value.items():
-			if k in ("status", "status_code", "code", "success", "timestamp", "path", "trace"):
+			if k in ("status", "status_code", "code", "success", "timestamp", "path", "trace", "uuid"):
 				continue
 			child_key = None if k in ("errors", "error", "message", "detail", "details", "title", "msg") else k
 			lines.extend(_messages(v, child_key, items))

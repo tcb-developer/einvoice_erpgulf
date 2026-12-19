@@ -132,11 +132,21 @@ def _response_text(response_data):
     return str(response_data)
 
 
-def _show_response_popup(status_code, response_data, doc=None):
+def _show_response_popup(status_code, response_data, doc=None, linked=False):
     raw = """<pre style="white-space:pre-wrap;background:var(--subtle-fg, #f6f8fa);padding:12px;
             border-radius:6px;max-height:400px;overflow:auto;font-size:12px;">{response}</pre>""".format(
         response=frappe.utils.escape_html(_response_text(response_data)),
     )
+    if linked:
+        # Duplicate number: the provider's existing e-invoice is linked instead.
+        frappe.msgprint(
+            "<p>{0}</p><details><summary style=\"cursor:pointer;color:var(--text-muted)\">{1} ({2})</summary>{3}</details>".format(
+                _("The provider already had an e-invoice for this invoice number. It is now linked to this invoice."),
+                _("Technical details"), status_code, raw,
+            ),
+            title=_("E-Invoice linked"), indicator="green", wide=True,
+        )
+        return
     if status_code is not None and status_code < 400:
         frappe.msgprint(
             "<p><b>HTTP Status:</b> {0}</p>{1}".format(status_code, raw),
@@ -318,12 +328,12 @@ def _send_einvoice(invoice_name, interactive):
             frappe.msgprint(_("E-Invoice processing failed: {0}").format(str(e)))
         return result
 
-    if interactive:
-        _show_response_popup(status_code, response_data, doc)
     response_text = _response_text(response_data)
 
     # The provider already has this invoice number: keep its e-invoice.
     existing_id = adapter.existing_document_id_from_response(status_code, response_data)
+    if interactive:
+        _show_response_popup(status_code, response_data, doc, linked=bool(existing_id))
     if existing_id:
         result = _record_success(doc, adapter, settings, attempts, status_code, response_text,
                                  existing_id, None, None)

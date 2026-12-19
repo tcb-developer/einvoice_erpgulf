@@ -8,6 +8,13 @@ provider's adapter builds its payload as a dry run (einvoice_problems).
 The pop-up has a Force Submit button (public/js/einvoice_force_submit.js):
 the invoice is then submitted anyway, the reasons are kept as a comment on
 it, and the e-invoice send that follows shows as failed until fixed.
+
+The checks that stopped a submit before this module existed (setup,
+customer, Payment Means, Transaction Types) stop every submit, as before.
+The extra dry-run checks stop only a submit a user makes from the form or
+the list: code that submits invoices itself (e-commerce, scrap, RMA
+automation) has no Force Submit, so for it those problems still show only
+when the e-invoice is sent, as before.
 """
 
 import json
@@ -23,18 +30,36 @@ SELLER = "seller"
 ITEMS = "items"
 OTHER = "other"
 
-# Order and wording of the pop-up sections: (title, what to do).
+# Order and wording of the pop-up sections: (title, what to do), translated
+# when shown.
 GROUPS = {
-	SETUP: (_("E-invoicing setup"), _("Ask the person who manages e-invoicing to fix the company's e-invoicing setup.")),
-	CUSTOMER: (_("Customer details"), _("Open the customer or its address, fill these in and save.")),
-	PAYMENT: (_("Payment Means"), _("Change the Payment Means on this invoice, or complete the company's bank details.")),
-	TRANSACTION: (_("Transaction Type details"), _("Fill these in, or remove the Transaction Type if it does not apply.")),
-	SELLER: (_("Company details"), _("These are on your own company's record or address.")),
-	ITEMS: (_("Item rows"), _("Correct these rows on this invoice.")),
-	OTHER: (_("Other e-invoice details"), _("Correct these on this invoice.")),
+	SETUP: ("E-invoicing setup", "Ask the person who manages e-invoicing to fix the company's e-invoicing setup."),
+	CUSTOMER: ("Customer details", "Open the customer or its address, fill these in and save."),
+	PAYMENT: ("Payment Means", "Change the Payment Means on this invoice, or complete the company's bank details."),
+	TRANSACTION: ("Transaction Type details", "Fill these in, or remove the Transaction Type if it does not apply."),
+	SELLER: ("Company details", "These are on your own company's record or address."),
+	ITEMS: ("Item rows", "Correct these rows on this invoice."),
+	OTHER: ("Other e-invoice details", "Correct these on this invoice."),
 }
 
 FORCE_FLAG = "einvoice_force_submit"
+
+# Submits a user makes from the Sales Invoice form or list.
+USER_SUBMIT_METHODS = (
+	"frappe.desk.form.save.savedocs",
+	"frappe.client.submit",
+	"frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs",
+)
+USER_SUBMIT_JOBS = ("frappe.desk.doctype.bulk_update.bulk_update._bulk_action",)
+
+
+def submitted_by_user():
+	job = getattr(frappe.local, "job", None)
+	if job:
+		return (job.get("method") or "") in USER_SUBMIT_JOBS
+	if not getattr(frappe.local, "request", None):
+		return False
+	return (frappe.form_dict.get("cmd") or "") in USER_SUBMIT_METHODS
 
 
 def _message_text(entry):
@@ -46,11 +71,12 @@ def _message_text(entry):
 	return (entry or {}).get("message") or ""
 
 
-def capture(fn, *args, log_errors=True, **kwargs):
+def capture(fn, *args, log_errors=True, reraise=False, **kwargs):
 	"""Run one check. Returns (value, message): message is the text it would
 	have shown when it stops the document, else None. Its pop-up is removed,
-	so only the combined pop-up is shown. Errors that are not validation
-	messages are logged and never block the invoice."""
+	so only the combined pop-up is shown. Other errors are raised again for
+	the checks that existed before (reraise, as they always stopped the
+	submit), else logged and never block the invoice."""
 	log = frappe.local.message_log
 	before = len(log)
 	try:
@@ -59,6 +85,8 @@ def capture(fn, *args, log_errors=True, **kwargs):
 		shown = [_message_text(m) for m in log[before:]]
 		return None, (shown[-1] if shown and shown[-1] else str(e)) or _("Unknown problem")
 	except Exception:
+		if reraise:
+			raise
 		if log_errors:
 			frappe.log_error(frappe.get_traceback(), "E-Invoice Submit Pre-check Error")
 		return None, None
@@ -66,9 +94,11 @@ def capture(fn, *args, log_errors=True, **kwargs):
 		del log[before:]
 
 
-def einvoice_problems(doc):
+def einvoice_problems(doc, dry_run=True):
 	"""[(group, message)] that stop this Sales Invoice's e-invoice. Empty when
-	it can be created, or when the company has e-invoicing switched off."""
+	it can be created, or when the company has e-invoicing switched off.
+	dry_run=False leaves out the provider's dry run (only the checks that
+	existed before)."""
 	company = frappe.db.get_value(
 		"Company", doc.company, ["custom_einvoice_enabled", "custom_einvoice_provider", "country"], as_dict=True
 	)
@@ -80,18 +110,20 @@ def einvoice_problems(doc):
 	from einvoice_erpgulf.core.validation import document_customer_problems, validate_payment_means
 
 	# Without a working setup nothing else can be checked.
-	settings, message = capture(get_active_provider_settings, doc.company)
+	settings, message = capture(get_active_provider_settings, doc.company, reraise=True)
 	if not message:
-		_value, message = capture(assert_provider_registered, company.custom_einvoice_provider, company=doc.company)
+		_value, message = capture(
+			assert_provider_registered, company.custom_einvoice_provider, company=doc.company, reraise=True
+		)
 	if message:
 		return [(SETUP, message)]
 
 	problems = []
-	_value, message = capture(get_profile_for_country(company.country).validate_document, doc)
+	_value, message = capture(get_profile_for_country(company.country).validate_document, doc, reraise=True)
 	if message:
 		problems.append((OTHER, message))
 
-	result, message = capture(document_customer_problems, doc)
+	result, message = capture(document_customer_problems, doc, reraise=True)
 	for dt, name, labels in (result or (None, []))[1]:
 		problems.append((CUSTOMER, _("{0} {1} needs: {2}").format(
 			_(dt), frappe.utils.get_link_to_form(dt, name), ", ".join(labels)
@@ -99,19 +131,20 @@ def einvoice_problems(doc):
 	if message:
 		problems.append((CUSTOMER, message))
 
-	_value, message = capture(validate_payment_means, doc)
+	_value, message = capture(validate_payment_means, doc, reraise=True)
 	if message:
 		problems.append((PAYMENT, message))
 
-	if company.country == "United Arab Emirates":
-		from einvoice_erpgulf.countries.ae.transaction_types import transaction_type_problems
+	from einvoice_erpgulf.countries.ae.transaction_types import transaction_type_problems
 
-		result, message = capture(transaction_type_problems, doc)
-		for problem in (result or (None, []))[1]:
-			problems.append((TRANSACTION, problem))
-		if message:
-			problems.append((TRANSACTION, message))
+	result, message = capture(transaction_type_problems, doc, reraise=True)
+	for problem in (result or (None, []))[1]:
+		problems.append((TRANSACTION, problem))
+	if message:
+		problems.append((TRANSACTION, message))
 
+	if not dry_run:
+		return problems
 	adapter, message = capture(get_adapter, settings)
 	if message:
 		problems.append((SETUP, message))
@@ -129,6 +162,7 @@ def render(doc, problems):
 		messages = [message for g, message in problems if g == group]
 		if not messages:
 			continue
+		title, hint = _(title), _(hint)
 		items = "".join(f"<li>{m}</li>" for m in messages)
 		sections.append(
 			f"""<section class="einv-pc-group">
@@ -139,9 +173,9 @@ def render(doc, problems):
 			</section>"""
 		)
 	lead = _(
-		"This Sales Invoice was not submitted. Its e-invoice cannot be created until the "
+		"Sales Invoice {0} was not submitted. Its e-invoice cannot be created until the "
 		"points below are fixed. Fix them, then submit again."
-	)
+	).format(frappe.bold(frappe.utils.escape_html(doc.name)))
 	force = _(
 		"If it must be submitted now, use Force Submit. The e-invoice will then show as "
 		"failed until these points are fixed and it is sent again."
@@ -170,26 +204,38 @@ def render(doc, problems):
 
 def validate_sales_invoice_einvoice(doc, method=None):
 	"""Sales Invoice before_submit."""
-	problems = einvoice_problems(doc)
+	problems = einvoice_problems(doc, dry_run=submitted_by_user() or bool(doc.flags.get(FORCE_FLAG)))
 	if not problems:
 		return
 	if doc.flags.get(FORCE_FLAG):
 		_record_force_submit(doc, problems)
 		return
-	frappe.throw(
+	# The pop-up shows the designed message; the error itself carries the
+	# reasons as short plain text (what code that submits invoices itself,
+	# e.g. the e-commerce automation, logs and shows).
+	frappe.msgprint(
 		render(doc, problems),
 		title=_("E-Invoice cannot be created"),
+		indicator="red",
 		wide=True,
 		primary_action={
-			"label": _("Force Submit"),
+			"label": _("Force Submit {0}").format(doc.name),
 			"client_action": "einvoice_force_submit",
 			"args": {"doctype": doc.doctype, "name": doc.name},
 		},
 	)
+	raise frappe.ValidationError(plain_text(doc, problems))
+
+
+def plain_text(doc, problems):
+	reasons = "; ".join(
+		frappe.utils.strip_html(f"{_(GROUPS[group][0])}: {message}") for group, message in problems
+	)
+	return _("E-invoice cannot be created for Sales Invoice {0}: {1}").format(doc.name, reasons)
 
 
 def _record_force_submit(doc, problems):
-	reasons = "".join(f"<li>{GROUPS[g][0]}: {m}</li>" for g, m in problems)
+	reasons = "".join(f"<li>{_(GROUPS[g][0])}: {m}</li>" for g, m in problems)
 	doc.add_comment(
 		"Comment",
 		_("Submitted with Force Submit although its e-invoice cannot be created yet:") + f"<ul>{reasons}</ul>",
@@ -201,9 +247,9 @@ def force_submit_sales_invoice(name: str):
 	"""Force Submit button: submit the invoice even though its e-invoice
 	cannot be created yet. Same submit permission as the Submit button."""
 	doc = frappe.get_doc("Sales Invoice", name)
+	doc.check_permission("submit")
 	if doc.docstatus != 0:
 		frappe.throw(_("Sales Invoice {0} is not a draft, so it cannot be submitted.").format(name))
-	doc.check_permission("submit")
 	doc.flags[FORCE_FLAG] = True
 	doc.submit()
 	return doc.name

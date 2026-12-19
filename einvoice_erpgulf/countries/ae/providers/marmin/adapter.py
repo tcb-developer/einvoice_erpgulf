@@ -627,7 +627,9 @@ class MarminAdapter(BaseAdapter):
         finally:
             for method in stubbed:
                 self.__dict__.pop(method, None)
-        if message:
+        # With Transaction Type details already listed, a failed build is most
+        # likely the same gap (e.g. no delivery address): do not list it twice.
+        if message and pc.TRANSACTION not in reported_groups:
             problems.append((pc.OTHER, message))
         if payload:
             problems += _marmin_commercial_problems(payload, doc)
