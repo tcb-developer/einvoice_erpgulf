@@ -339,7 +339,8 @@ def default_vat_category(doc):
 
 # ------------------------------------------------------------ doc events
 def validate(doc, method=None):
-    if not (_has_fields(doc) and is_credit_note_entry(doc)):
+    # Nothing of the e-invoice on a company with e-invoicing switched off.
+    if not applies(doc):
         return
     if not doc.get("custom_vat_category"):
         doc.custom_vat_category = default_vat_category(doc)
@@ -350,7 +351,7 @@ def validate(doc, method=None):
     _check_item(doc)
     # Shown once on save, not on every field change; saving is not blocked.
     customers = _customers(doc)
-    if len(customers) != 1 and einvoicing_enabled(doc.company):
+    if len(customers) != 1:
         frappe.msgprint(_customer_count_message(len(customers)), title=_("E-Invoice"), indicator="orange")
 
 

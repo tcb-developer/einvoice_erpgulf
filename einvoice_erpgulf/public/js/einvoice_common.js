@@ -30,6 +30,67 @@ function einvoice_has_document_id(doc) {
     return Boolean(id) && id.toUpperCase() !== "NOT SUBMITTED";
 }
 
+// Is e-invoicing part of this document? Yes when its company has e-invoicing
+// switched on, or when the document already has an e-invoice (sent while it
+// was on). Otherwise the form shows nothing of e-invoicing.
+function einvoice_form_active(frm) {
+    if (einvoice_has_document_id(frm.doc)) {
+        return Promise.resolve(true);
+    }
+    if (!frm.doc.company) {
+        return Promise.resolve(false);
+    }
+    return einvoice_ui_labels(frm.doc.company).then((labels) => Boolean(labels.einvoice_enabled));
+}
+
+// This app's fields on a doctype, cached per doctype for the session.
+window.einvoice_fields_cache = window.einvoice_fields_cache || {};
+
+function einvoice_doctype_fields(doctype) {
+    const cache = window.einvoice_fields_cache;
+    if (!cache[doctype]) {
+        cache[doctype] = frappe
+            .xcall("einvoice_erpgulf.core.registry.get_einvoice_fields", { doctype: doctype })
+            .then((names) => names || [])
+            .catch(() => []);
+    }
+    return cache[doctype];
+}
+
+// Hide every e-invoice field, section and tab while e-invoicing is not part
+// of the document; put back each field's own setting when it is. The form
+// object is reused for other documents, so the original setting is kept.
+function einvoice_toggle_fields(frm, active) {
+    return einvoice_doctype_fields(frm.doctype).then((names) => {
+        const original = (frm.einvoice_original_hidden = frm.einvoice_original_hidden || {});
+        names.forEach((fieldname) => {
+            const field = frm.get_field(fieldname);
+            if (!field || !field.df) {
+                return;
+            }
+            if (!(fieldname in original)) {
+                original[fieldname] = cint(field.df.hidden);
+            }
+            const hidden = active ? original[fieldname] : 1;
+            if (cint(field.df.hidden) !== hidden) {
+                frm.set_df_property(fieldname, "hidden", hidden);
+            }
+        });
+        // A tab of this app (e.g. E-invoicing Responses) keeps its own df,
+        // so set it there too; then hide the sections and tabs left empty.
+        const layout = frm.layout;
+        if (layout && layout.tabs) {
+            layout.tabs.forEach((tab) => {
+                if (tab.df && names.includes(tab.df.fieldname)) {
+                    tab.df.hidden = active ? original[tab.df.fieldname] || 0 : 1;
+                }
+            });
+            layout.refresh_sections && layout.refresh_sections();
+            layout.refresh_tabs && layout.refresh_tabs();
+        }
+    });
+}
+
 // Oman-only invoice fields. They are installed for every company, so show
 // them (and require the credit note reason on a return) only when the
 // invoice's company is in Oman AND has e-invoicing switched on. Until Oman

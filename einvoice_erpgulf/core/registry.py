@@ -122,6 +122,38 @@ def get_ui_labels(company: str):
 
 
 @frappe.whitelist()
+def einvoice_enabled_companies():
+	"""Companies with e-invoicing switched on. The Sales Invoice list shows
+	its e-invoice action and status columns only for these."""
+	return frappe.get_all("Company", filters={COMPANY_ENABLED_FIELD: 1}, pluck="name")
+
+
+# Fields a form keeps out of this hiding, because their own script decides
+# when they show (Oman-only fields; einvoice_common.js).
+FORM_MANAGED_FIELDS = {
+	"custom_om_transaction_type_code",
+	"custom_om_credit_note_reason_code",
+	"custom_om_vat_exemption_reason_code",
+	"custom_om_zero_rating_reason_code",
+}
+
+
+@frappe.whitelist()
+def get_einvoice_fields(doctype: str):
+	"""This app's fields on a doctype (Custom Fields of the E-Invoice module).
+	A form hides them while the document's company has e-invoicing off."""
+	if not frappe.has_permission(doctype, "read"):
+		return []
+	return [
+		name
+		for name in frappe.get_all(
+			"Custom Field", filters={"dt": doctype, "module": "E-Invoice"}, pluck="fieldname"
+		)
+		if name not in FORM_MANAGED_FIELDS
+	]
+
+
+@frappe.whitelist()
 def oman_einvoicing_active():
 	"""True once any Company in Oman has e-invoicing switched on. Until then
 	the Oman-only fields stay hidden on Address and Item Tax Template."""

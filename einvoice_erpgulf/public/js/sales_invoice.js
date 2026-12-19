@@ -2,44 +2,55 @@ frappe.ui.form.on("Sales Invoice", {
     refresh(frm) {
 
         frm.clear_custom_buttons();
-        if (
-            frm.doc.docstatus === 1 &&
-            (
-                frm.doc.custom_einvoice_status === "Not Submitted" ||
-                ["failed", "rejected"].includes((frm.doc.custom_reporting_status || "").toLowerCase())
-            )
-        ) {
-
-            frm.add_custom_button(
-                __("Send Invoice"),
-                () => {
-
-                    frm.call({
-                        method: "einvoice_erpgulf.core.submit_sales.generate_and_send_einvoice",
-                        args: {
-                            doc: frm.doc
-                        },
-                        freeze: true,
-                        freeze_message: __("Generating and sending E-Invoice..."),
-                        callback(r) {
-                            if (!r.exc) {
-                                const result = (r.message || {}).result;
-                                if (result === "sent" || result === "already_at_provider") {
-                                    frappe.msgprint(__("E-Invoice processed successfully"));
-                                }
-                                frm.reload_doc();
-                            }
-                        }
-                    });
-
-                },
-                __("E-Invoice")
-            );
+        if (frm.doc.docstatus !== 1 || !frm.doc.company) {
+            return;
         }
-
-        add_failure_email_button(frm);
+        // Sending and the failure email are only for a company with
+        // e-invoicing switched on.
+        const name = frm.doc.name;
+        einvoice_ui_labels(frm.doc.company).then((labels) => {
+            if (!labels.einvoice_enabled || frm.doc.name !== name) {
+                return;
+            }
+            add_send_invoice_button(frm);
+            add_failure_email_button(frm);
+        });
     }
 });
+
+function add_send_invoice_button(frm) {
+    if (
+        frm.doc.custom_einvoice_status !== "Not Submitted" &&
+        !["failed", "rejected"].includes((frm.doc.custom_reporting_status || "").toLowerCase())
+    ) {
+        return;
+    }
+    frm.add_custom_button(
+        __("Send Invoice"),
+        () => {
+
+            frm.call({
+                method: "einvoice_erpgulf.core.submit_sales.generate_and_send_einvoice",
+                args: {
+                    doc: frm.doc
+                },
+                freeze: true,
+                freeze_message: __("Generating and sending E-Invoice..."),
+                callback(r) {
+                    if (!r.exc) {
+                        const result = (r.message || {}).result;
+                        if (result === "sent" || result === "already_at_provider") {
+                            frappe.msgprint(__("E-Invoice processed successfully"));
+                        }
+                        frm.reload_doc();
+                    }
+                }
+            });
+
+        },
+        __("E-Invoice")
+    );
+}
 
 // Hourly failed e-invoice email: a System Manager can stop (or restart)
 // listing this invoice in it.

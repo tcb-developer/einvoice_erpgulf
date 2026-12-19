@@ -179,7 +179,11 @@ doc_events = {
         ],
         "before_cancel": "einvoice_erpgulf.core.validation.block_cancel_if_reported",
         # UAE credit note prints without minus signs (FTA).
-        "before_print": "einvoice_erpgulf.countries.ae.print_details.credit_note_print_without_minus",
+        "before_print": [
+            "einvoice_erpgulf.countries.ae.print_details.credit_note_print_without_minus",
+            # No e-invoice fields on prints of a company with e-invoicing off.
+            "einvoice_erpgulf.core.print_hide.hide_einvoice_fields_when_off",
+        ],
     },
     # The customer's e-invoice details are checked before the order stage too.
     "Quotation": {
@@ -200,6 +204,7 @@ doc_events = {
         ],
         "on_submit": "einvoice_erpgulf.countries.ae.providers.marmin.journal_entry.on_submit",
         "before_cancel": "einvoice_erpgulf.countries.ae.providers.marmin.journal_entry.before_cancel",
+        "before_print": "einvoice_erpgulf.core.print_hide.hide_einvoice_fields_when_off",
     },
     # Credit Note Ledger of a Credit Note Services item: one-to-one with the item.
     "Item": {

@@ -847,7 +847,9 @@ def einvoice_summary_block(doc, bank_details=1, terms=None):
 		if view and not view.breakdown:
 			view = None
 		pay = []
-		if cint(bank_details):
+		# Bank details are part of the e-invoice print: only for a company
+		# with e-invoicing switched on.
+		if cint(bank_details) and _enabled(doc.get("company")):
 			bank = _company_bank_lines(doc) if doc.get("doctype") in ("Sales Invoice", "Journal Entry") else []
 			if bank:
 				pay = [(_("Payment Mode"), _print_payment_mode(doc, view))] + [(_(label), value) for label, value in bank]
@@ -887,6 +889,9 @@ def credit_note_print_without_minus(doc, method=None, print_settings=None):
 	if not cint(doc.get("is_return")) or doc.get("docstatus") == 2:
 		return
 	if frappe.get_cached_value("Company", doc.company, "country") != "United Arab Emirates":
+		return
+	if not _enabled(doc.company):
+		# e-invoicing switched off: the credit note prints as it always did
 		return
 	try:
 		einvoice_document_view(doc)
