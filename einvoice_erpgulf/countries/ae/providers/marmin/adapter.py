@@ -1448,7 +1448,8 @@ def marmin_webhook_listener():
             "event_type": event_type,
         }
     ).insert(ignore_permissions=True)
-    if resource_id:
+    # The event is kept, but nothing runs for a company with e-invoicing off.
+    if resource_id and _company_einvoice_enabled(settings.company):
         frappe.enqueue(
             "einvoice_erpgulf.countries.ae.providers.marmin.adapter.process_marmin_webhook_event",
             queue="short",
@@ -1461,6 +1462,10 @@ def marmin_webhook_listener():
     return {"received": True, "queued": bool(resource_id)}
 
 
+def _company_einvoice_enabled(company):
+    return bool(company) and bool(frappe.db.get_value("Company", company, "custom_einvoice_enabled"))
+
+
 def process_marmin_webhook_event(log_name, settings_name):
     """Background job for one Marmin webhook event: find the document by its
     Marmin document ID, fetch its Peppol status logs and store the reporting
@@ -1468,6 +1473,10 @@ def process_marmin_webhook_event(log_name, settings_name):
     log = frappe.get_doc("E-Invoice Webhook Log", log_name)
     resource_id = log.document_id
     if not resource_id:
+        return
+    # Queued while e-invoicing was on, run after it was switched off: skip.
+    company = frappe.db.get_value("E-Invoice Provider Settings", settings_name, "company")
+    if not _company_einvoice_enabled(company):
         return
 
     sales_invoice_row = frappe.db.get_value(

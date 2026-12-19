@@ -5,16 +5,20 @@ from einvoice_erpgulf.core.provider_settings import (
     get_settings_for_action,
     save_last_response,
 )
-from einvoice_erpgulf.core.registry import get_adapter
+from einvoice_erpgulf.core.registry import einvoice_enabled_companies, get_adapter
 
 # from einvoice_erpgulf.countries.ae.providers.flick.adapter import flick_webhook_listener  # noqa: E402,F401
 
 
 def update_webhook_logs():
-    """Refreshes each enabled provider's webhook delivery log."""
+    """Refreshes each enabled provider's webhook delivery log, only for
+    companies with e-invoicing switched on."""
+    companies = einvoice_enabled_companies()
+    if not companies:
+        return
     rows = frappe.get_all(
         "E-Invoice Provider Settings",
-        filters={"enabled": 1, "webhook_uuid": ["is", "set"]},
+        filters={"enabled": 1, "webhook_uuid": ["is", "set"], "company": ["in", companies]},
         fields=["name", "company"],
     )
 

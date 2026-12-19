@@ -3,7 +3,7 @@
 import json
 import frappe
 from einvoice_erpgulf.core.provider_settings import get_active_provider_settings
-from einvoice_erpgulf.core.registry import get_adapter
+from einvoice_erpgulf.core.registry import einvoice_enabled_companies, get_adapter
 
 INVOICE_DOCTYPES = ("Sales Invoice", "Purchase Invoice")
 DEFAULT_FINAL_STATUSES = ("reported", "delivered", "rejected", "failed")
@@ -81,7 +81,11 @@ def refresh_invoice_status(doctype, invoice_name):
 def sync_pending_invoices():
     """Scheduled every 5 minutes (hooks.py). For every ASP: submitted
     invoices from the last SYNC_LOOKBACK_DAYS days that have a Document ID
-    and are not final yet, or are still missing XML / PDF."""
+    and are not final yet, or are still missing XML / PDF. Only companies
+    with e-invoicing switched on: nothing is asked for the others."""
+    companies = einvoice_enabled_companies()
+    if not companies:
+        return
     since = frappe.utils.add_days(frappe.utils.nowdate(), -SYNC_LOOKBACK_DAYS)
 
     doctypes = INVOICE_DOCTYPES
@@ -93,6 +97,7 @@ def sync_pending_invoices():
             doctype,
             filters={
                 "docstatus": 1,
+                "company": ["in", companies],
                 "custom_document_id": ["is", "set"],
                 "posting_date": [">=", since],
             },
