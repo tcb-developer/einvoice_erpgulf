@@ -28,3 +28,8 @@ class EInvoiceSettings(Document):
 			if key in seen:
 				frappe.throw(_("Row {0}: {1} is listed twice.").format(row.idx, frappe.bold(row.email)))
 			seen.add(key)
+		roles = set()
+		for row in self.get("force_submit_roles") or []:
+			if row.role in roles:
+				frappe.throw(_("Force Submit Roles row {0}: role {1} is listed twice.").format(row.idx, frappe.bold(row.role)))
+			roles.add(row.role)

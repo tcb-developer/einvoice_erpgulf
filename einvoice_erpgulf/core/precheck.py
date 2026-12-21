@@ -43,6 +43,27 @@ GROUPS = {
 }
 
 FORCE_FLAG = "einvoice_force_submit"
+SETTINGS = "E-Invoice Settings"
+
+
+def force_submit_roles():
+	"""Active roles of E-Invoice Settings > Force Submit Roles."""
+	if not frappe.db.exists("DocType", "E-Invoice Force Submit Role"):
+		return set()
+	return set(
+		frappe.get_all(
+			"E-Invoice Force Submit Role",
+			filters={"parent": SETTINGS, "parenttype": SETTINGS, "parentfield": "force_submit_roles", "is_active": 1},
+			pluck="role",
+		)
+	)
+
+
+def can_force_submit(user=None):
+	"""Force Submit only for users with an active role in E-Invoice Settings
+	(Newcom, 21 Dec 2026). No role set: nobody."""
+	roles = force_submit_roles()
+	return bool(roles) and bool(roles & set(frappe.get_roles(user or frappe.session.user)))
 
 # Submits a user makes from the Sales Invoice form or list.
 USER_SUBMIT_METHODS = (
@@ -156,7 +177,7 @@ def einvoice_problems(doc, dry_run=True):
 	return problems
 
 
-def render(doc, problems):
+def render(doc, problems, allow_force=True):
 	sections = []
 	for group, (title, hint) in GROUPS.items():
 		messages = [message for g, message in problems if g == group]
@@ -179,7 +200,7 @@ def render(doc, problems):
 	force = _(
 		"If it must be submitted now, use Force Submit. The e-invoice will then show as "
 		"failed until these points are fixed and it is sent again."
-	)
+	) if allow_force else ""
 	return f"""<style>
 		.einv-pc {{ display: flex; flex-direction: column; gap: 12px; }}
 		.einv-pc-lead {{ margin: 0; color: var(--text-color); }}
@@ -198,7 +219,7 @@ def render(doc, problems):
 	<div class="einv-pc">
 		<p class="einv-pc-lead">{lead}</p>
 		{"".join(sections)}
-		<p class="einv-pc-force">{force}</p>
+		{f'<p class="einv-pc-force">{force}</p>' if force else ""}
 	</div>"""
 
 
@@ -213,8 +234,10 @@ def validate_sales_invoice_einvoice(doc, method=None):
 	# The pop-up shows the designed message; the error itself carries the
 	# reasons as short plain text (what code that submits invoices itself,
 	# e.g. the e-commerce automation, logs and shows).
+	# Force Submit button only for the roles in E-Invoice Settings.
+	allow_force = can_force_submit()
 	frappe.msgprint(
-		render(doc, problems),
+		render(doc, problems, allow_force),
 		title=_("E-Invoice cannot be created"),
 		indicator="red",
 		wide=True,
@@ -222,7 +245,7 @@ def validate_sales_invoice_einvoice(doc, method=None):
 			"label": _("Force Submit {0}").format(doc.name),
 			"client_action": "einvoice_force_submit",
 			"args": {"doctype": doc.doctype, "name": doc.name},
-		},
+		} if allow_force else None,
 	)
 	raise frappe.ValidationError(plain_text(doc, problems))
 
@@ -245,7 +268,13 @@ def _record_force_submit(doc, problems):
 @frappe.whitelist()
 def force_submit_sales_invoice(name: str):
 	"""Force Submit button: submit the invoice even though its e-invoice
-	cannot be created yet. Same submit permission as the Submit button."""
+	cannot be created yet. Submit permission, and an active role in
+	E-Invoice Settings > Force Submit Roles."""
+	if not can_force_submit():
+		frappe.throw(
+			_("Force Submit is allowed only for the roles set in E-Invoice Settings."),
+			frappe.PermissionError,
+		)
 	doc = frappe.get_doc("Sales Invoice", name)
 	doc.check_permission("submit")
 	if doc.docstatus != 0:

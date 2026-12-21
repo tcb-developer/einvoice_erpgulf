@@ -10,6 +10,8 @@
   "failure_email_users",
   "retry_section",
   "retry_failed_from",
+  "force_submit_section",
+  "force_submit_roles",
   "sender_section",
   "last_sender_started_on",
   "last_sender_finished_on",
@@ -47,6 +49,18 @@
    "description": "Only failed e-invoices of invoices with a Posting Date on or after this date are retried automatically (every 5 minutes, and by Send Pending E-Invoices). Older failed invoices are not retried; they stay in the failure email and can still be sent by hand with E-Invoice > Send Invoice. Leave empty for no date limit."
   },
   {
+   "fieldname": "force_submit_section",
+   "fieldtype": "Section Break",
+   "label": "Force Submit"
+  },
+  {
+   "fieldname": "force_submit_roles",
+   "fieldtype": "Table",
+   "label": "Force Submit Roles",
+   "options": "E-Invoice Force Submit Role",
+   "description": "Only users with an active role in this table see the Force Submit button when a Sales Invoice's e-invoice cannot be created, and only they can force submit. Leave empty and nobody can force submit."
+  },
+  {
    "fieldname": "sender_section",
    "fieldtype": "Section Break",
    "label": "Send Pending E-Invoices"
@@ -78,7 +92,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-21 14:00:00.000000",
+ "modified": "2026-12-21 19:30:00.000000",
  "modified_by": "Administrator",
  "module": "E-Invoice",
  "name": "E-Invoice Settings",
