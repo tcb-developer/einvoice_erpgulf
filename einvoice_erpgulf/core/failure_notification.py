@@ -202,10 +202,19 @@ def get_recipients():
 		return []
 	emails = []
 	for row in settings.failure_email_users or []:
-		if cint(row.enabled) and row.user and frappe.db.get_value("User", row.user, "enabled"):
-			email = row.email or frappe.db.get_value("User", row.user, "email")
-			if email and email not in emails:
-				emails.append(email)
+		if not cint(row.enabled):
+			continue
+		if row.user:
+			# A disabled user gets nothing; the user's current email wins.
+			user = frappe.db.get_value("User", row.user, ["enabled", "email"], as_dict=True)
+			if not user or not cint(user.enabled):
+				continue
+			email = user.email or row.email
+		else:
+			email = row.email  # typed email, no user
+		email = (email or "").strip()
+		if email and email.lower() not in [e.lower() for e in emails]:
+			emails.append(email)
 	return emails
 
 

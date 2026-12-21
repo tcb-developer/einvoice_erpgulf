@@ -18,7 +18,7 @@
    "in_list_view": 1,
    "label": "User",
    "options": "User",
-   "reqd": 1
+   "description": "Optional. Pick a user to fill the email from the user, or leave empty and type the email."
   },
   {
    "fetch_from": "user.email",
@@ -27,7 +27,8 @@
    "in_list_view": 1,
    "label": "Email",
    "options": "Email",
-   "read_only": 1
+   "reqd": 1,
+   "read_only_depends_on": "eval:doc.user"
   },
   {
    "default": "1",
@@ -39,7 +40,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-18 13:00:00.000000",
+ "modified": "2026-12-21 13:30:00.000000",
  "modified_by": "Administrator",
  "module": "E-Invoice",
  "name": "E-Invoice Notification User",
