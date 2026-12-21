@@ -220,15 +220,21 @@ function einvoice_render_status_ribbon(frm) {
 }
 
 // One reason: "Reason: ..."; several (one per line): a short list.
+// reason: a list of reasons (one may hold line breaks, e.g. "Customer X data
+// missing in these fields" then the fields), or a text with one reason per line.
 function einvoice_reason_html(reason) {
-    const lines = String(reason).split("\n").filter((line) => line.trim());
-    if (lines.length < 2) {
-        return "<div>" + __("Reason") + ": " + frappe.utils.escape_html(reason) + "</div>";
+    const reasons = (Array.isArray(reason) ? reason : String(reason).split("\n"))
+        .map((r) => String(r || "").trim())
+        .filter(Boolean);
+    const as_html = (text) =>
+        text.split("\n").map((line) => frappe.utils.escape_html(line.trim())).filter(Boolean).join("<br>");
+    if (reasons.length < 2) {
+        return "<div>" + __("Reason") + ": " + as_html(reasons[0] || "") + "</div>";
     }
     return (
         "<div>" + __("Reasons") + ":</div>" +
         '<ul style="margin:2px 0 0;padding-left:18px">' +
-        lines.map((line) => "<li>" + frappe.utils.escape_html(line) + "</li>").join("") +
+        reasons.map((r) => "<li>" + as_html(r) + "</li>").join("") +
         "</ul>"
     );
 }

@@ -96,13 +96,24 @@ OLD_CUSTOMER_MESSAGE = re.compile(
 )
 
 
+CUSTOMER_FIELDS_HEAD = "Customer {0} data missing in these fields"
+
+
 def _plain_text(text):
-	"""Tags and HTML entities out, one space between words; a line break or a
-	bullet becomes "; " so the items stay apart."""
+	"""Tags and HTML entities out, one space between words. A line break or a
+	bullet starts a new line ("\n"): a reason may span lines, e.g.
+	"Customer X data missing in these fields" then "Peppol ID, ...". The
+	invoice banner, the send pop-up and the email show them as lines."""
 	text = re.sub(r"<\s*(br|/li|/p|/div)\s*/?>", "\n", str(text or ""), flags=re.I)
 	text = html.unescape(re.sub(r"<[^>]+>", " ", text))
 	parts = [re.sub(r"\s+", " ", part).strip(" \t;\u2022*-") for part in re.split(r"[\n\u2022]", text)]
-	return "; ".join(part for part in parts if part)
+	return "\n".join(part for part in parts if part)
+
+
+def one_line(text):
+	"""A reason on one line (report cells): two lines join with ": ", more with "; "."""
+	lines = [line for line in str(text or "").split("\n") if line.strip()]
+	return ": ".join(lines) if len(lines) == 2 else "; ".join(lines)
 
 
 def _short_customer_message(text):
@@ -121,7 +132,7 @@ def _short_customer_message(text):
 	fields = list(dict.fromkeys(fields))
 	if not fields:
 		return text
-	return _("Customer {0} is missing: {1}").format(match.group("customer").strip(), ", ".join(fields))
+	return _(CUSTOMER_FIELDS_HEAD).format(match.group("customer").strip()) + "\n" + ", ".join(fields)
 
 
 def _clean(text):
@@ -213,7 +224,8 @@ FORM_NO_REASON = (
 @frappe.whitelist()
 def get_failure_reason(name):
 	"""Reason shown on a Sales Invoice whose reporting failed or was rejected,
-	or whose e-invoice the provider did not accept (one reason per line), else None."""
+	or whose e-invoice the provider did not accept, else None: a list of
+	reasons, one of which may hold line breaks."""
 	frappe.has_permission("Sales Invoice", "read", name, throw=True)
 	row = frappe.db.get_value(
 		"Sales Invoice", name,
@@ -225,10 +237,9 @@ def get_failure_reason(name):
 		return None
 	if (row.custom_reporting_status or "").lower() in REJECTED_STATUSES:
 		reason = rejection_reason(row.custom_document_status_response)
-		return FORM_NO_REASON if reason == REJECTED_NO_REASON else reason
+		return [FORM_NO_REASON if reason == REJECTED_NO_REASON else reason]
 	if row.custom_einvoice_status == "Not Submitted" and cint(row.custom_einvoice_send_attempts) > 0:
-		lines = reason_lines(row.custom_submit_response, invoice_item_codes(name))
-		return "\n".join(lines) if lines else NO_REASON
+		return reason_lines(row.custom_submit_response, invoice_item_codes(name)) or [NO_REASON]
 	return None
 
 
@@ -291,7 +302,7 @@ def build_email(rows):
 			+ _cell(formatdate(r.posting_date), "white-space:nowrap;")
 			+ _cell(fmt_money(r.grand_total, currency=r.currency), "white-space:nowrap;text-align:right;")
 			+ _cell(problem, "white-space:nowrap;")
-			+ _cell(escape_html(r.reason))
+			+ _cell(escape_html(r.reason).replace("\n", "<br>"))
 			+ "</tr>"
 		)
 

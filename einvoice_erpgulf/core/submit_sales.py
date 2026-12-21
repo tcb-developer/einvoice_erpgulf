@@ -201,7 +201,9 @@ def _show_response_popup(status_code, response_data, doc=None, linked=False):
 
     items = [row.item_code for row in doc.get("items") or []] if doc else None
     lines = reason_lines(_response_text(response_data), items)
-    reasons = "".join("<li>{0}</li>".format(frappe.utils.escape_html(line)) for line in lines)
+    reasons = "".join(
+        "<li>{0}</li>".format(frappe.utils.escape_html(line).replace("\n", "<br>")) for line in lines
+    )
     html = """
         <p>{lead}</p>
         <ul style="padding-left:18px;display:flex;flex-direction:column;gap:6px">{reasons}</ul>

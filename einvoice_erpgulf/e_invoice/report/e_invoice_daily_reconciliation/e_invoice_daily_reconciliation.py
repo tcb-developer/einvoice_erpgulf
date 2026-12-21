@@ -114,6 +114,7 @@ def _note(row):
 		REJECTED_STATUSES,
 		STUCK_REASON,
 		invoice_item_codes,
+		one_line,
 		rejection_reason,
 		submit_failure_reason,
 	)
@@ -122,7 +123,7 @@ def _note(row):
 	if reporting in REJECTED_STATUSES:
 		return rejection_reason(row.custom_document_status_response)
 	if row.custom_einvoice_status == "Not Submitted":
-		return submit_failure_reason(row.custom_submit_response, invoice_item_codes(row.name))
+		return one_line(submit_failure_reason(row.custom_submit_response, invoice_item_codes(row.name)))
 	if row.custom_einvoice_status == "Queued":
 		return STUCK_REASON if row.modified < frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-1) else _(
 			"Waiting in the send queue."
