@@ -32,6 +32,7 @@ REJECTED_STATUSES = ("rejected", "failed")
 STUCK_AFTER_MINUTES = 60
 MAX_ROWS = 200
 REASON_LENGTH = 300
+SENDER_NAME = "Newcom E Invoicing"
 FAIL_WORDS = ("fail", "reject", "error", "invalid")
 
 NO_REASON = "No reason was recorded. Open the invoice and use E-Invoice > Send Invoice to try again."
@@ -332,21 +333,17 @@ def build_email(rows):
 
 
 def email_sender(rows=None):
-	"""'<Company> Invoicing Team <outgoing address>' instead of the outgoing
-	Email Account's own name (e.g. "No-reply"), so the email reads as coming
-	from the Company. Frappe keeps only letters, digits, spaces and / _ ' in a
-	sender name (a hyphen is dropped), hence no "E-Invoicing". None (Frappe's
-	default sender) when there is no outgoing account."""
+	"""'Newcom E Invoicing <outgoing address>' instead of the outgoing Email
+	Account's own name (e.g. "No-reply"), so users take the email seriously
+	(Newcom, 21 Dec 2026). Frappe keeps only letters, digits, spaces and / _ '
+	in a sender name, so it cannot read "E-Invoicing". None (Frappe's default
+	sender) when there is no outgoing account."""
 	from frappe.email.doctype.email_account.email_account import EmailAccount
 
 	account = EmailAccount.find_outgoing(match_by_doctype=SETTINGS)
 	if not account or not account.get("email_id"):
 		return None
-	companies = list(dict.fromkeys(r.company for r in rows or [] if r.get("company")))
-	name = _("{0} Invoicing Team").format(companies[0]) if len(companies) == 1 else _("Invoicing Team")
-	name = re.sub(r"[^A-Za-z0-9\u00C0-\u024F/_' ]+", " ", name)
-	name = re.sub(r"\s+", " ", name).strip()
-	return formataddr((name, account.email_id))
+	return formataddr((SENDER_NAME, account.email_id))
 
 
 def send_failed_einvoice_email():
