@@ -448,7 +448,10 @@ def _line_tax(doc, item, profile):
 	category = None
 	if item.get("item_tax_template"):
 		category = frappe.db.get_value("Item Tax Template", item.item_tax_template, "custom_vat_category")
-	category = profile.tax_category_code(category or doc.get("custom_vat_category") or "S")
+	header = doc.get("custom_vat_category")
+	if header == "Mixed":  # Sales Invoice summary value, not a VAT category
+		header = None
+	category = profile.tax_category_code(category or header or "S")
 
 	rate = 0.0
 	item_rates = item.get("item_tax_rate")

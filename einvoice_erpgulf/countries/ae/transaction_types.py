@@ -181,10 +181,13 @@ def transaction_type_problems(doc):
 			).format(frappe.utils.get_link_to_form("Customer", doc.customer, doc.customer_name or doc.customer)))
 
 	if flags[2] == "1":  # Profit Margin Scheme
-		wrong = [str(item.idx) for item in doc.get("items") or [] if _line_vat_code(item, doc.get("custom_vat_category")) != "N"]
+		from einvoice_erpgulf.countries.ae.vat_category import default_vat_label
+
+		default_label = default_vat_label(doc)
+		wrong = [str(item.idx) for item in doc.get("items") or [] if _line_vat_code(item, default_label) != "N"]
 		if wrong:
 			problems.append(frappe._(
-				"Profit Margin Scheme: every item must have VAT Category \"N - Margin scheme\" (rows {0}). Set it in VAT Category or the row's Item Tax Template"
+				"Profit Margin Scheme: every item must have VAT Category \"N - Margin scheme\" (rows {0}). Set it in the row's Item Tax Template"
 			).format(", ".join(wrong)))
 
 	if flags[3] == "1":  # Summary Invoice

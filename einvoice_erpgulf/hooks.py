@@ -174,7 +174,11 @@ doc_events = {
             # SRR 2023 credit notes carry the SRR's Invoice No.
             "einvoice_erpgulf.countries.ae.providers.marmin.credit_note_reference.fill_srr_invoice_no",
         ],
-        "validate": "einvoice_erpgulf.countries.ae.transaction_types.set_transaction_type_code",
+        "validate": [
+            "einvoice_erpgulf.countries.ae.transaction_types.set_transaction_type_code",
+            # VAT Category = the lines' category, or "Mixed" (read-only summary).
+            "einvoice_erpgulf.countries.ae.vat_category.set_invoice_vat_category",
+        ],
         "on_submit": "einvoice_erpgulf.core.submit_sales.generate_and_send_einvoice",
         "before_submit": [
             # Every e-invoice check at once, in one pop-up with Force Submit

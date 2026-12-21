@@ -2,7 +2,7 @@ frappe.ui.form.on('Sales Invoice', {
     refresh(frm) {
         const fieldDescriptions = {
             'custom_vat_category': {
-                text: 'Defines the VAT treatment for the supply. Select the category that matches the nature of the goods or service being invoiced.',
+                text: "Set automatically from the invoice's taxes: each line's Item Tax Template, else the Tax Category. Mixed means the lines have different VAT categories. For information only: the e-invoice sends each line's own category.",
                 url: 'https://docs.claudion.com/Claudion-Docs/Field%20Reference'
             },
             'custom_frequency_billing_code_list': {
