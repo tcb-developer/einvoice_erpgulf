@@ -8,6 +8,8 @@
   "failure_email_section",
   "send_failure_email",
   "failure_email_users",
+  "retry_section",
+  "retry_failed_from",
   "sender_section",
   "last_sender_started_on",
   "last_sender_finished_on",
@@ -32,6 +34,17 @@
    "fieldtype": "Table",
    "label": "Send To",
    "options": "E-Invoice Notification User"
+  },
+  {
+   "fieldname": "retry_section",
+   "fieldtype": "Section Break",
+   "label": "Automatic Retry"
+  },
+  {
+   "fieldname": "retry_failed_from",
+   "fieldtype": "Date",
+   "label": "Retry Failed E-Invoices From",
+   "description": "Only failed e-invoices of invoices with a Posting Date on or after this date are retried automatically (every 5 minutes, and by Send Pending E-Invoices). Older failed invoices are not retried; they stay in the failure email and can still be sent by hand with E-Invoice > Send Invoice. Leave empty for no date limit."
   },
   {
    "fieldname": "sender_section",
@@ -65,7 +78,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-18 15:50:00.000000",
+ "modified": "2026-12-21 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "E-Invoice",
  "name": "E-Invoice Settings",

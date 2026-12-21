@@ -2,7 +2,8 @@
 
 One background job sends, one by one, the submitted Sales Invoices that are
 - new: still "Queued" (submitted, e-invoice not sent yet, including stuck ones),
-- waiting for an automatic retry: "Not Submitted" after a temporary error.
+- waiting for an automatic retry: "Not Submitted" after a temporary error,
+  only for invoices dated on or after Retry Failed E-Invoices From (if set).
 Invoices that failed for a data problem (no automatic retry) are not sent
 again here: the data must be fixed first (E-Invoice > Send Invoice on the
 invoice). Invoices submitted while e-invoicing was off are never touched.
@@ -22,6 +23,7 @@ from einvoice_erpgulf.core.submit_sales import (
 	STATUS_NOT_SUBMITTED,
 	STATUS_QUEUED,
 	_has_document_id,
+	retry_failed_from,
 	send_einvoice_now,
 )
 
@@ -48,12 +50,21 @@ def get_pending_invoices(limit=SENDER_BATCH):
 			and company in %(companies)s
 			and (
 				custom_einvoice_status = %(queued)s
-				or (custom_einvoice_status = %(not_submitted)s and custom_einvoice_next_retry is not null)
+				or (
+					custom_einvoice_status = %(not_submitted)s and custom_einvoice_next_retry is not null
+					and (%(retry_from)s is null or posting_date >= %(retry_from)s)
+				)
 			)
 		order by posting_date, name
 		limit %(limit)s
 		""",
-		{"companies": companies, "queued": STATUS_QUEUED, "not_submitted": STATUS_NOT_SUBMITTED, "limit": limit},
+		{
+			"companies": companies,
+			"queued": STATUS_QUEUED,
+			"not_submitted": STATUS_NOT_SUBMITTED,
+			"retry_from": retry_failed_from(),
+			"limit": limit,
+		},
 		as_dict=True,
 	)
 	return [r for r in rows if not _has_document_id(r.custom_document_id)]

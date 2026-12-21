@@ -89,6 +89,25 @@ def _einvoicing_enabled(company):
     return bool(frappe.db.get_value("Company", company, "custom_einvoice_enabled"))
 
 
+def retry_failed_from():
+    """E-Invoice Settings > Retry Failed E-Invoices From, or None (no limit)."""
+    from frappe.utils import getdate
+
+    value = frappe.db.get_single_value("E-Invoice Settings", "retry_failed_from")
+    value = getdate(value) if value else None
+    # An empty Date comes back as 0001-01-01 from get_single_value.
+    return value if value and value.year > 1900 else None
+
+
+def retry_allowed(posting_date):
+    """A failed e-invoice is retried automatically only when its invoice's
+    Posting Date is on or after Retry Failed E-Invoices From (if set)."""
+    from frappe.utils import getdate
+
+    start = retry_failed_from()
+    return not start or (posting_date and getdate(posting_date) >= start)
+
+
 def entered_einvoicing(doc):
     """True when this invoice was ever queued or sent for e-invoicing.
 
@@ -254,7 +273,7 @@ def send_einvoice_now(invoice_name, interactive=False):
 
 
 def _record_failure(doc, attempts, transient, response_text):
-    next_retry = _next_retry_after(attempts) if transient else None
+    next_retry = _next_retry_after(attempts) if transient and retry_allowed(doc.posting_date) else None
     doc.db_set(
         {
             STATUS_FIELD: STATUS_NOT_SUBMITTED,
@@ -418,7 +437,7 @@ def retry_unsent_einvoices():
     si = frappe.qb.DocType("Sales Invoice")
     rows = (
         frappe.qb.from_(si)
-        .select(si.name, si.company, si.custom_document_id)
+        .select(si.name, si.company, si.custom_document_id, si.posting_date, si.custom_einvoice_send_attempts)
         .where(
             (si.docstatus == 1)
             & si.custom_einvoice_next_retry.isnotnull()
@@ -430,7 +449,10 @@ def retry_unsent_einvoices():
     )
     for row in rows:
         try:
-            if _has_document_id(row.custom_document_id) or not _einvoicing_enabled(row.company):
+            # A failed invoice dated before Retry Failed E-Invoices From is not
+            # retried any more (a first send after submit always goes).
+            failed_too_old = cint(row.custom_einvoice_send_attempts) > 0 and not retry_allowed(row.posting_date)
+            if _has_document_id(row.custom_document_id) or not _einvoicing_enabled(row.company) or failed_too_old:
                 frappe.db.set_value("Sales Invoice", row.name, "custom_einvoice_next_retry", None,
                                     update_modified=False)
                 continue
