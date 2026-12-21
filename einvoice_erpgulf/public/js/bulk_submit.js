@@ -110,7 +110,7 @@ function add_send_einvoices_action(listview) {
                     }
 
                     if (r.message.skipped && r.message.skipped.length) {
-                        msg += "<b>Skipped (Already Submitted):</b><br>" +
+                        msg += "<b>" + __("Skipped") + ":</b><br>" +
                             r.message.skipped.join("<br>") + "<br><br>";
                     }
 

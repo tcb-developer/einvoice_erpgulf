@@ -18,7 +18,23 @@ frappe.ui.form.on("Sales Invoice", {
     }
 });
 
+// An invoice submitted before e-invoicing was switched on still has the
+// field defaults (Not Submitted, no attempt, no retry time, no answer): it is
+// never sent. Same rule as entered_einvoicing() in core/submit_sales.py.
+function einvoice_entered(doc) {
+    return (
+        ["Queued", "Success"].includes(doc.custom_einvoice_status) ||
+        cint(doc.custom_einvoice_send_attempts) > 0 ||
+        !!doc.custom_einvoice_next_retry ||
+        einvoice_has_document_id(doc) ||
+        !!(doc.custom_submit_response || "").trim()
+    );
+}
+
 function add_send_invoice_button(frm) {
+    if (!einvoice_entered(frm.doc)) {
+        return;
+    }
     if (
         frm.doc.custom_einvoice_status !== "Not Submitted" &&
         !["failed", "rejected"].includes((frm.doc.custom_reporting_status || "").toLowerCase())
@@ -60,7 +76,7 @@ function add_failure_email_button(frm) {
 
     const excluded = !!frm.doc.custom_einvoice_exclude_failure_email;
     const failing =
-        ["Not Submitted", "Queued"].includes(frm.doc.custom_einvoice_status) ||
+        (["Not Submitted", "Queued"].includes(frm.doc.custom_einvoice_status) && einvoice_entered(frm.doc)) ||
         ["failed", "rejected"].includes((frm.doc.custom_reporting_status || "").toLowerCase());
     if (!excluded && !failing) return;
 

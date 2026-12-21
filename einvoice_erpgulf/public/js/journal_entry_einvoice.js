@@ -47,7 +47,8 @@ function einv_je_buttons(frm, on) {
         return;
     }
     if (!einvoice_has_document_id(frm.doc)) {
-        if (frm.doc.custom_einvoice_status !== "Queued") {
+        // No status = submitted before e-invoicing was switched on: never sent.
+        if (frm.doc.custom_einvoice_status && frm.doc.custom_einvoice_status !== "Queued") {
             frm.add_custom_button(
                 __("Create E-Invoice"),
                 () => {

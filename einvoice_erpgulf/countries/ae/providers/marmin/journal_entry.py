@@ -458,6 +458,17 @@ def _send(name, interactive):
             )
         return {"result": "already_sent"}
 
+    # An entry submitted before e-invoicing was switched on has no e-invoice
+    # status at all (on_submit sets one for every entry it handles): never send it.
+    if not doc.get("custom_einvoice_status"):
+        message = _(
+            "Journal Entry {0} was submitted before e-invoicing was switched on (or while it was off), "
+            "so it is not sent for e-invoicing."
+        ).format(doc.name)
+        if interactive:
+            frappe.throw(message, title=_("E-Invoice"))
+        return {"result": "not_einvoice"}
+
     attempts = cint(doc.get("custom_einvoice_send_attempts")) + 1
 
     # Entries submitted before the VAT check existed: never send a wrong VAT.

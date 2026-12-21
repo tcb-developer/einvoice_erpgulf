@@ -89,6 +89,30 @@ def _einvoicing_enabled(company):
     return bool(frappe.db.get_value("Company", company, "custom_einvoice_enabled"))
 
 
+def entered_einvoicing(doc):
+    """True when this invoice was ever queued or sent for e-invoicing.
+
+    An invoice submitted before e-invoicing was switched on (or while it was
+    off) still has the field defaults: Not Submitted, no attempt, no retry
+    time, no Document ID and no provider answer. Such an invoice is never
+    sent, from any button, list action or background job."""
+    return bool(
+        doc.get(STATUS_FIELD) in (STATUS_QUEUED, STATUS_SUCCESS)
+        or cint(doc.get("custom_einvoice_send_attempts")) > 0
+        or doc.get("custom_einvoice_next_retry")
+        or _has_document_id(doc.get("custom_document_id"))
+        or (doc.get("custom_submit_response") or "").strip()
+    )
+
+
+def _never_entered_message(invoice_name):
+    return _(
+        "Sales Invoice {0} was submitted before e-invoicing was switched on (or while it was off), "
+        "so it is not sent for e-invoicing. Only invoices that were queued or failed for "
+        "e-invoicing can be sent."
+    ).format(invoice_name)
+
+
 def _is_transient(status_code):
     return status_code is None or status_code >= 500 or status_code in TRANSIENT_HTTP_STATUSES
 
@@ -315,6 +339,11 @@ def _send_einvoice(invoice_name, interactive):
             )
         return {"result": "already_sent", "document_id": doc.custom_document_id}
 
+    if not entered_einvoicing(doc):
+        if interactive:
+            frappe.msgprint(_never_entered_message(doc.name), title=_("E-Invoice"), indicator="orange")
+        return {"result": "not_einvoice"}
+
     attempts = cint(doc.get("custom_einvoice_send_attempts")) + 1
     try:
         settings = get_active_provider_settings(doc.company)
@@ -450,6 +479,9 @@ def bulk_send_invoices(invoices: list | str):
                 success.append(invoice)
 
             elif doc.docstatus == 1 and company_doc.custom_einvoice_enabled == 1:
+                if not entered_einvoicing(doc):
+                    skipped.append(_("{0}: submitted before e-invoicing, not sent").format(invoice))
+                    continue
                 generate_and_send_einvoice(doc)
                 success.append(invoice)
 
