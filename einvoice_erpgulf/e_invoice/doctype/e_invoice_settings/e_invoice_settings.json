@@ -7,6 +7,7 @@
  "field_order": [
   "failure_email_section",
   "send_failure_email",
+  "failure_email_sender_name",
   "failure_email_users",
   "retry_section",
   "retry_failed_from",
@@ -29,6 +30,14 @@
    "fieldname": "send_failure_email",
    "fieldtype": "Check",
    "label": "Send Failed E-Invoice Email"
+  },
+  {
+   "default": "Newcom E Invoicing",
+   "depends_on": "send_failure_email",
+   "fieldname": "failure_email_sender_name",
+   "fieldtype": "Data",
+   "label": "Sender Name",
+   "description": "Name shown as the sender of the Failed E-Invoice Email, e.g. Newcom E Invoicing. Letters, numbers and spaces only: the mail system drops a hyphen and most other symbols. Empty: Newcom E Invoicing."
   },
   {
    "depends_on": "send_failure_email",
@@ -92,7 +101,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-21 19:30:00.000000",
+ "modified": "2026-12-21 20:10:00.000000",
  "modified_by": "Administrator",
  "module": "E-Invoice",
  "name": "E-Invoice Settings",

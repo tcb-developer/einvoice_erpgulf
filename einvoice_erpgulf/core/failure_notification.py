@@ -333,7 +333,8 @@ def build_email(rows):
 
 
 def email_sender(rows=None):
-	"""'Newcom E Invoicing <outgoing address>' instead of the outgoing Email
+	"""'<E-Invoice Settings > Sender Name, default Newcom E Invoicing>
+	<outgoing address>' instead of the outgoing Email
 	Account's own name (e.g. "No-reply"), so users take the email seriously
 	(Newcom, 21 Dec 2026). Frappe keeps only letters, digits, spaces and / _ '
 	in a sender name, so it cannot read "E-Invoicing". None (Frappe's default
@@ -343,7 +344,8 @@ def email_sender(rows=None):
 	account = EmailAccount.find_outgoing(match_by_doctype=SETTINGS)
 	if not account or not account.get("email_id"):
 		return None
-	return formataddr((SENDER_NAME, account.email_id))
+	name = (frappe.db.get_single_value(SETTINGS, "failure_email_sender_name") or "").strip() or SENDER_NAME
+	return formataddr((name, account.email_id))
 
 
 def send_failed_einvoice_email():

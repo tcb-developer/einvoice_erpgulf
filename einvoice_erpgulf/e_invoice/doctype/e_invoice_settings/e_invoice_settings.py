@@ -1,3 +1,5 @@
+import re
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
@@ -28,6 +30,11 @@ class EInvoiceSettings(Document):
 			if key in seen:
 				frappe.throw(_("Row {0}: {1} is listed twice.").format(row.idx, frappe.bold(row.email)))
 			seen.add(key)
+		self.failure_email_sender_name = " ".join((self.failure_email_sender_name or "").split())
+		if re.search(r"[^A-Za-z0-9\u00C0-\u024F/_' ]", self.failure_email_sender_name):
+			frappe.throw(
+				_("Sender Name can have only letters, numbers and spaces (for example Newcom E Invoicing): the mail system removes a hyphen and most other symbols.")
+			)
 		roles = set()
 		for row in self.get("force_submit_roles") or []:
 			if row.role in roles:
