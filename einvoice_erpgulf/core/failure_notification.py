@@ -17,8 +17,10 @@ created, or until a System Manager excludes it from the Sales Invoice
 (E-Invoice > Exclude from Failure Email).
 """
 
+import html
 import json
 import re
+from email.utils import formataddr
 
 import frappe
 from frappe import _
@@ -86,9 +88,44 @@ def get_failed_invoices():
 
 
 # ---------------------------------------------------------------- reasons
+# Older Newcom "customer details missing" text (before 21 Dec 2026): a long
+# explanation followed by "<br>&bull; Field: hint" items. Stored responses keep
+# it until the invoice is sent again, so it is read back as the short form.
+OLD_CUSTOMER_MESSAGE = re.compile(
+	r"^Customer (?P<customer>.+?) has Peppol ID .*?send the e-invoice again:(?P<items>.*)$", re.S
+)
+
+
+def _plain_text(text):
+	"""Tags and HTML entities out, one space between words; a line break or a
+	bullet becomes "; " so the items stay apart."""
+	text = re.sub(r"<\s*(br|/li|/p|/div)\s*/?>", "\n", str(text or ""), flags=re.I)
+	text = html.unescape(re.sub(r"<[^>]+>", " ", text))
+	parts = [re.sub(r"\s+", " ", part).strip(" \t;\u2022*-") for part in re.split(r"[\n\u2022]", text)]
+	return "; ".join(part for part in parts if part)
+
+
+def _short_customer_message(text):
+	match = OLD_CUSTOMER_MESSAGE.match(text)
+	if not match:
+		return text
+	fields = []
+	for item in re.split(r"<br\s*/?>|&bull;|\u2022|\n", match.group("items")):
+		item = _plain_text(item)
+		if not item or item.lower().startswith(("this is a commercial", "a commercial")):
+			continue
+		name = item.split(":")[0].split(" (")[0].strip()
+		if name.startswith("Legal Registration Identifier Type"):
+			name = _("Legal Registration Identifier Type (must be Commercial/Trade license or empty)")
+		fields.append(name)
+	fields = list(dict.fromkeys(fields))
+	if not fields:
+		return text
+	return _("Customer {0} is missing: {1}").format(match.group("customer").strip(), ", ".join(fields))
+
+
 def _clean(text):
-	text = re.sub(r"<[^>]+>", " ", str(text or ""))
-	text = re.sub(r"\s+", " ", text).strip()
+	text = _plain_text(_short_customer_message(str(text or "")))
 	if len(text) > REASON_LENGTH:
 		text = text[: REASON_LENGTH - 3].rstrip() + "..."
 	return text
@@ -278,10 +315,27 @@ def build_email(rows):
 		<tbody>{''.join(body)}</tbody>
 	</table>
 	{more}
-	<p style="color:#6b7280;font-size:11px;">{_("This email is sent every hour while any invoice is listed. A System Manager can remove an invoice from it on the Sales Invoice: E-Invoice &gt; Exclude from Failure Email. Recipients are set in E-Invoice Settings.")}</p>
 </div>"""
 	subject = _("E-Invoice: {0} Sales Invoice(s) need attention").format(len(rows))
 	return subject, message
+
+
+def email_sender(rows=None):
+	"""'<Company> Invoicing Team <outgoing address>' instead of the outgoing
+	Email Account's own name (e.g. "No-reply"), so the email reads as coming
+	from the Company. Frappe keeps only letters, digits, spaces and / _ ' in a
+	sender name (a hyphen is dropped), hence no "E-Invoicing". None (Frappe's
+	default sender) when there is no outgoing account."""
+	from frappe.email.doctype.email_account.email_account import EmailAccount
+
+	account = EmailAccount.find_outgoing(match_by_doctype=SETTINGS)
+	if not account or not account.get("email_id"):
+		return None
+	companies = list(dict.fromkeys(r.company for r in rows or [] if r.get("company")))
+	name = _("{0} Invoicing Team").format(companies[0]) if len(companies) == 1 else _("Invoicing Team")
+	name = re.sub(r"[^A-Za-z0-9\u00C0-\u024F/_' ]+", " ", name)
+	name = re.sub(r"\s+", " ", name).strip()
+	return formataddr((name, account.email_id))
 
 
 def send_failed_einvoice_email():
@@ -298,6 +352,7 @@ def send_failed_einvoice_email():
 	subject, message = build_email(rows)
 	frappe.sendmail(
 		recipients=recipients,
+		sender=email_sender(rows),
 		subject=subject,
 		message=message,
 		reference_doctype=SETTINGS,

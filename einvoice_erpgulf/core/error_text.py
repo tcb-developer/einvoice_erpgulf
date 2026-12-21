@@ -96,6 +96,10 @@ MESSAGE_RULES = (
 	(re.compile(r"for (invoice|credit note) type code (480|81), tax (category must be one of e or o|percent must be 0)", re.I),
 	 lambda m: _(COMMERCIAL).format(_("Invoice") if m.group(1).lower() == "invoice" else _("Credit Note")),
 	 WHOLE, None),
+	(re.compile(r"not onboarded with the endpoint id provided:?\s*(\S+)", re.I),
+	 lambda m: _("Peppol ID {0} is not registered on the e-invoicing network. Check it on the Customer, "
+	             "or use 9900000098 if the customer is not on the network yet").format(m.group(1).rstrip(".")),
+	 WHOLE, None),
 	(re.compile(r"already exists", re.I),
 	 lambda m: _("this number already has an e-invoice at the provider"), FIELD, "document_number"),
 	(re.compile(r"^(this field is required|this field may not be (blank|null)|this field cannot be (blank|empty|null)|must not be (blank|null|empty)|is required|required|field required)\.?$", re.I),
