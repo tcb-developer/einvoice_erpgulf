@@ -1489,10 +1489,27 @@ def marmin_webhook_listener():
     try:
         payload = json.loads(raw_body)
     except Exception:
-        frappe.log_error(frappe.get_traceback(), "Marmin Webhook Invalid JSON")
+        frappe.log_error(title="Marmin Webhook Invalid JSON", message=frappe.get_traceback())
         frappe.local.response["http_status_code"] = 400
         return {"received": False, "error": "invalid JSON"}
 
+    # Any other failure: a short answer and an Error Log, never Frappe's
+    # default 417 with the traceback in the body (seen on UAT, 21 Dec 2026).
+    # 500 tells Marmin to retry, so the event arrives once the cause is fixed.
+    try:
+        return _receive_marmin_webhook(raw_body, payload)
+    except Exception:
+        frappe.db.rollback()
+        frappe.log_error(
+            title="Marmin Webhook Error",
+            message=f"webhook_event_id {payload.get('webhook_event_id')}\n\n{frappe.get_traceback()}",
+        )
+        frappe.db.commit()  # nosemgrep: frappe-manual-commit
+        frappe.local.response["http_status_code"] = 500
+        return {"received": False, "error": "internal error, logged"}
+
+
+def _receive_marmin_webhook(raw_body, payload):
     profile_id = payload.get("profile_id")
     resource_id = payload.get("resource_id")
     event_type = payload.get("event_type")
@@ -1505,24 +1522,35 @@ def marmin_webhook_listener():
     )
     if not settings_name:
         frappe.log_error(
-            f"No E-Invoice Provider Settings row found for Marmin profile_id "
+            title="Marmin Webhook Unknown Profile",
+            message=f"No E-Invoice Provider Settings row found for Marmin profile_id "
             f"{profile_id} (webhook_event_id {webhook_event_id})",
-            "Marmin Webhook Unknown Profile",
         )
         frappe.local.response["http_status_code"] = 404
         return {"received": False, "error": "unknown profile_id"}
 
     settings = frappe.get_doc("E-Invoice Provider Settings", settings_name)
-    webhook_secret = settings.get_password("webhook_secret")
+    webhook_secret = settings.get_password("webhook_secret", raise_exception=False)
+    if not webhook_secret:
+        frappe.log_error(
+            title="Marmin Webhook Secret Missing",
+            message=f"Webhook Secret is empty in E-Invoice Provider Settings {settings_name}, so Marmin "
+            f"webhook_event_id {webhook_event_id} (profile_id {profile_id}) cannot be verified. "
+            "Copy the Signing Secret from the Marmin Developer Dashboard > Webhooks > Manage "
+            "Signing Secret into it. Marmin retries the event.",
+        )
+        frappe.db.commit()  # nosemgrep: frappe-manual-commit
+        frappe.local.response["http_status_code"] = 500
+        return {"received": False, "error": "webhook secret not set"}
     received_signature = _marmin_received_webhook_signature()
 
     if not _verify_marmin_webhook_signature(raw_body, received_signature, webhook_secret):
         
         frappe.log_error(
-            f"Signature check failed for Marmin webhook_event_id "
+            title="Marmin Webhook Signature Mismatch",
+            message=f"Signature check failed for Marmin webhook_event_id "
             f"{webhook_event_id} (profile_id {profile_id}) - header "
             f"checked: {MARMIN_WEBHOOK_SIGNATURE_HEADER} (or {MARMIN_WEBHOOK_SIGNATURE_HEADER_OLD})",
-            "Marmin Webhook Signature Mismatch",
         )
         frappe.local.response["http_status_code"] = 401
         return {"received": False, "error": "signature verification failed"}
