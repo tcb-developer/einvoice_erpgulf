@@ -97,7 +97,9 @@ def get_document_status(invoice_name: str):
 		if not reporting_status:
 			reporting_status = adapter.get_status_from_document_status(body)
 		if reporting_status:
-			sales_invoice_doc.db_set("custom_reporting_status", reporting_status)
+			from einvoice_erpgulf.core.status_sync import set_reporting_status
+
+			set_reporting_status("Sales Invoice", sales_invoice_doc.name, reporting_status)
 
 		frappe.db.commit()  # nosemgrep: frappe-manual-commit
 

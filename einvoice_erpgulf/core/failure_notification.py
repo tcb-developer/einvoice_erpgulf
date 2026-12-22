@@ -37,6 +37,11 @@ FAIL_WORDS = ("fail", "reject", "error", "invalid")
 
 NO_REASON = "No reason was recorded. Open the invoice and use E-Invoice > Send Invoice to try again."
 REJECTED_NO_REASON = "Rejected on the e-invoicing network. Open the invoice and use E-Invoice > Get Status for details."
+BUYER_NOT_REACHED = (
+	"The customer's e-invoicing address could not receive this invoice, so the e-invoicing provider "
+	"rejected it and withdrew the tax data from the FTA. Ask the customer to enable invoice receiving "
+	"with their e-invoicing provider, then cancel this invoice and use Amend to issue it again."
+)
 STUCK_REASON = (
 	"Waiting to be sent for more than 1 hour. The background jobs that send e-invoices may be stopped: "
 	"ask IT to check the server, then use E-Invoice > Send Invoice."
@@ -208,6 +213,14 @@ def rejection_reason(status_response):
 	except (ValueError, TypeError):
 		events = None
 	if isinstance(events, list):
+		# Marmin: delivery to the buyer (C3) failed; the tax data is then
+		# withdrawn from the FTA (INV-2026-13357, 22 Dec 2026).
+		for event in events:
+			if not isinstance(event, dict):
+				continue
+			words = f"{event.get('event') or ''} {event.get('message') or ''}".lower()
+			if "c3" in words and any(w in words for w in ("fail", "error")):
+				return BUYER_NOT_REACHED
 		for event in reversed(events):
 			if not isinstance(event, dict):
 				continue

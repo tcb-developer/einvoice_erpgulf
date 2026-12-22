@@ -35,6 +35,10 @@ function add_send_invoice_button(frm) {
     if (!einvoice_entered(frm.doc)) {
         return;
     }
+    // Rejected after it was sent: Cancel and Amend, never sent again.
+    if (frm.doc.custom_einvoice_status === "Rejected") {
+        return;
+    }
     if (
         frm.doc.custom_einvoice_status !== "Not Submitted" &&
         !["failed", "rejected"].includes((frm.doc.custom_reporting_status || "").toLowerCase())

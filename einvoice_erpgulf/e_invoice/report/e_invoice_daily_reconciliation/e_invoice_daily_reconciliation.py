@@ -14,7 +14,7 @@ from frappe.utils import add_days, getdate, today
 COUNTS = (
 	# fieldname, label, SQL condition
 	("submitted", "Submitted", "1=1"),
-	("sent", "Sent to Provider", "si.custom_einvoice_status = 'Success'"),
+	("sent", "Sent to Provider", "si.custom_einvoice_status in ('Success', 'Rejected')"),
 	("reported", "Reported to FTA", "lower(ifnull(si.custom_reporting_status, '')) = 'reported'"),
 	(
 		"waiting",

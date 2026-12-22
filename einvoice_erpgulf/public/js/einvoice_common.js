@@ -140,8 +140,12 @@ function einvoice_render_status_ribbon(frm) {
 
         // label, ribbon colour
         let ribbon = null;
-        if (einvoice === "FAILED" || reporting === "FAILED" || reporting === "REJECTED") {
-            ribbon = [reporting === "REJECTED" ? authority + " Rejected" : authority + " Failed", "#E0232E"];
+        if (einvoice === "REJECTED" || reporting === "REJECTED") {
+            // Marmin's overall verdict, e.g. the buyer could not receive it
+            // and the tax data was withdrawn: not always the FTA's decision.
+            ribbon = ["E-Invoice Rejected", "#E0232E"];
+        } else if (einvoice === "FAILED" || reporting === "FAILED") {
+            ribbon = [authority + " Failed", "#E0232E"];
         } else if (einvoice === "SUCCESS" && reporting === "REPORTED") {
             ribbon = [authority + " Reported", "#23B33A"];
         } else if (einvoice === "SUCCESS" && reporting === "DELIVERED") {
@@ -263,9 +267,12 @@ function einvoice_render_failure_reason(frm) {
                 return;
             }
             const authority = (labels && labels.authority) || "Tax Authority";
-            const title = ["failed", "rejected"].includes(reporting)
-                ? authority + (reporting === "rejected" ? " Rejected" : " Failed")
-                : "E-Invoice not created";
+            const title =
+                reporting === "rejected"
+                    ? "E-Invoice Rejected"
+                    : reporting === "failed"
+                      ? authority + " Failed"
+                      : "E-Invoice not created";
             $layout.children(".einvoice-fail-reason").remove();
             $(
                 '<div class="einvoice-fail-reason" role="alert" style="margin:0 0 12px;padding:10px 14px;' +

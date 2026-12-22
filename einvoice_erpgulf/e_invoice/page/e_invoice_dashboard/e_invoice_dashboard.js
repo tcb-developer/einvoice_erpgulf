@@ -15,7 +15,7 @@ const EINV_DASH_GROUPS = [
 
 const EINV_DASH_REPORT = "E-Invoice Sales Status Report";
 
-const EINV_EINVOICE_PILL = { Success: "green", "Not Submitted": "orange", Queued: "purple" };
+const EINV_EINVOICE_PILL = { Success: "green", Rejected: "red", "Not Submitted": "orange", Queued: "purple" };
 const EINV_REPORTING_PILL = { reported: ["green", "Reported"], pending: ["yellow", "Waiting for FTA"], rejected: ["red", "Rejected"], failed: ["red", "Failed"] };
 
 // Duration presets. Each returns [from, to] as system dates; "all" has no dates.
@@ -284,6 +284,7 @@ class EInvoiceSalesList {
 			einvoice_status: add({ fieldtype: "Select", fieldname: "einvoice_status", options: [
 				{ value: "", label: __("All E-Invoice Statuses") },
 				{ value: "Success", label: __("Success") },
+				{ value: "Rejected", label: __("Rejected") },
 				{ value: "Not Submitted", label: __("Not Submitted") },
 				{ value: "Queued", label: __("Queued") },
 			] }),

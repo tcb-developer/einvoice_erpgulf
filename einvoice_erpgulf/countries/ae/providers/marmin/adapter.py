@@ -419,18 +419,69 @@ class MarminAdapter(BaseAdapter):
 
         result = {"http_status": response.status_code, "response": body}
 
-        
-        if isinstance(body, list):
-            derived = self._reporting_status_from_status_logs(body)
-            if derived:
-                result["reporting_status"] = derived
+        derived = self.resolve_reporting_status(resource, document_id, body)
+        if derived:
+            result["reporting_status"] = derived
 
         return result
+
+    def fetch_peppol_status(self, resource, document_id):
+        """API 6 (GET /api/{resource}/{id}): Marmin's own verdict,
+        meta_info.peppol_status = {overall_status, fta_status,
+        participant_status, ...}, or None when it cannot be read."""
+        try:
+            response = requests.get(
+                f"{self.get_base_url()}/api/{resource}/{document_id}",
+                headers=self.get_auth_headers(),
+                timeout=MARMIN_HTTP_TIMEOUT,
+            )
+            if response.status_code != 200:
+                return None
+            body = response.json()
+        except Exception:
+            return None
+        status = ((body or {}).get("meta_info") or {}).get("peppol_status") if isinstance(body, dict) else None
+        return status if isinstance(status, dict) else None
+
+    @staticmethod
+    def _reporting_status_from_peppol_status(peppol_status):
+        """Marmin's overall / FTA status -> reporting status, or None when it
+        says nothing final yet that the status log could not say better.
+        REJECTED covers a buyer delivery failure: Marmin then withdraws the
+        tax data from the FTA (INV-2026-13357, 22 Dec 2026)."""
+        if not isinstance(peppol_status, dict):
+            return None
+        overall = (peppol_status.get("overall_status") or "").strip().upper()
+        fta = (peppol_status.get("fta_status") or "").strip().upper()
+        if overall == "REJECTED" or fta == "REJECTED":
+            return "rejected"
+        if overall == "VALIDATION_FAILED":
+            return "failed"
+        if overall == "APPROVED" and fta == "APPROVED":
+            return "reported"
+        if overall in ("APPROVED", "PENDING"):
+            return "pending"
+        return None
+
+    def resolve_reporting_status(self, resource, document_id, status_logs):
+        """Reporting status of one document: Marmin's own verdict (API 6)
+        first, else read from the peppol-status-logs."""
+        status = self._reporting_status_from_peppol_status(self.fetch_peppol_status(resource, document_id))
+        if status:
+            return status
+        if isinstance(status_logs, list):
+            return self._reporting_status_from_status_logs(status_logs)
+        return None
 
     @staticmethod
     def _reporting_status_from_status_logs(events):
         """Best-effort derivation of a reporting_status from Marmin's
-        peppol-status-logs event list."""
+        peppol-status-logs event list (used when API 6 cannot be read).
+
+        A failed delivery to the buyer (C3) is not a failure on its own: the
+        FTA may still hold the invoice. Marmin then withdraws the tax data
+        ("Withdraw TDD to C5"), which makes it rejected; until then it is
+        pending, never final."""
         if not isinstance(events, list) or not events:
             return None
         try:
@@ -438,14 +489,22 @@ class MarminAdapter(BaseAdapter):
         except Exception:
             pass
 
-        haystack = " ".join(
-            f"{e.get('event') or ''} {e.get('message') or ''}"
+        texts = [
+            f"{e.get('event') or ''} {e.get('message') or ''}".lower()
             for e in events
             if isinstance(e, dict)
-        ).lower()
+        ]
+        if any("withdraw" in t and "c5" in t for t in texts):
+            return "rejected"
+        buyer_delivery_failed = [t for t in texts if "c3" in t and any(
+            k in t for k in ("fail", "error")
+        )]
+        haystack = " ".join(t for t in texts if t not in buyer_delivery_failed)
 
         if any(k in haystack for k in ("fail", "reject", "error", "invalid")):
             return "failed"
+        if buyer_delivery_failed:
+            return "pending"
 
         # Confirmed case: the FTA (C5) sent back a Message Level Status.
         if "mls_received_from_c5" in haystack or "received mls from c5" in haystack:
@@ -1632,18 +1691,20 @@ def process_marmin_webhook_event(log_name, settings_name):
             status_log_body = response.json()
         except Exception:
             status_log_body = response.text
-        if isinstance(status_log_body, list):
-            reporting_status = MarminAdapter._reporting_status_from_status_logs(status_log_body)
+        reporting_status = adapter.resolve_reporting_status(resource_path, resource_id, status_log_body)
     except Exception:
         frappe.log_error(frappe.get_traceback(), "Marmin Webhook Status Refetch Error")
 
     if not reporting_status:
         return
+    from einvoice_erpgulf.core.status_sync import set_reporting_status
+
     frappe.db.set_value("E-Invoice Webhook Log", log_name, "reporting_status", reporting_status)
+    status_logs = status_log_body if isinstance(status_log_body, list) else None
     if sales_invoice_row:
-        frappe.db.set_value("Sales Invoice", sales_invoice_row.name, "custom_reporting_status", reporting_status)
+        set_reporting_status("Sales Invoice", sales_invoice_row.name, reporting_status, status_logs)
     if purchase_invoice_name:
         frappe.db.set_value("Purchase Invoice", purchase_invoice_name, "custom_reporting_status", reporting_status)
     if journal_entry_name:
-        frappe.db.set_value("Journal Entry", journal_entry_name, "custom_reporting_status", reporting_status)
+        set_reporting_status("Journal Entry", journal_entry_name, reporting_status, status_logs)
     frappe.db.commit()  # nosemgrep: frappe-manual-commit

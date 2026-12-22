@@ -348,6 +348,22 @@ def _send_einvoice(invoice_name, interactive):
         return {"result": "skipped"}
 
     if _has_document_id(doc.custom_document_id):
+        from einvoice_erpgulf.core.status_sync import EINVOICE_STATUS_REJECTED
+
+        if doc.get(STATUS_FIELD) == EINVOICE_STATUS_REJECTED:
+            # Rejected after it was sent: it stays Rejected. The way forward
+            # is Cancel and Amend (decision 22 Dec 2026).
+            if interactive:
+                frappe.msgprint(
+                    _(
+                        "The e-invoice for this invoice (Document ID {0}) was rejected by the "
+                        "e-invoicing network and cannot be sent again. Cancel this invoice and "
+                        "use Amend to issue it again."
+                    ).format(doc.custom_document_id),
+                    title=_("E-Invoice"),
+                    indicator="orange",
+                )
+            return {"result": "rejected", "document_id": doc.custom_document_id}
         if doc.get(STATUS_FIELD) != STATUS_SUCCESS or doc.get("custom_einvoice_next_retry"):
             doc.db_set({STATUS_FIELD: STATUS_SUCCESS, "custom_einvoice_next_retry": None})
             frappe.db.commit()  # nosemgrep: frappe-manual-commit

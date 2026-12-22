@@ -10,6 +10,12 @@ DEFAULT_FINAL_STATUSES = ("reported", "delivered", "rejected", "failed")
 SYNC_LOOKBACK_DAYS = 7
 SYNC_BATCH_SIZE = 50
 
+# E-Invoice Status of a sent invoice the network rejected afterwards (for
+# Marmin: delivery to the buyer failed and the FTA tax data was withdrawn).
+# Before 22 Dec 2026 such an invoice kept "Success".
+EINVOICE_STATUS_SENT = "Success"
+EINVOICE_STATUS_REJECTED = "Rejected"
+
 
 def _flag(adapter, name, default):
     return getattr(adapter, name, default)
@@ -48,6 +54,23 @@ def attach_missing_documents(doctype, invoice_name):
             del frappe.local.message_log[messages_before:]
 
 
+def set_reporting_status(doctype, name, status, status_response=None):
+    """Store a reporting status (lower case) from a status check or webhook,
+    with the provider's status response when given. A sent e-invoice that is
+    now rejected also gets E-Invoice Status "Rejected", so it no longer reads
+    as a success. Sales Invoice and Credit Note Journal Entry. No commit."""
+    status = (status or "").strip().lower()
+    if not status:
+        return
+    values = {"custom_reporting_status": status}
+    if status_response is not None:
+        values["custom_document_status_response"] = json.dumps(status_response, default=str)
+    einvoice_status = frappe.db.get_value(doctype, name, "custom_einvoice_status")
+    if status == "rejected" and einvoice_status == EINVOICE_STATUS_SENT:
+        values["custom_einvoice_status"] = EINVOICE_STATUS_REJECTED
+    frappe.db.set_value(doctype, name, values)
+
+
 def refresh_invoice_status(doctype, invoice_name):
     """Same steps as the Get Status button: ask the adapter, store the
     response, set custom_reporting_status. Once reported, attach any missing
@@ -70,6 +93,8 @@ def refresh_invoice_status(doctype, invoice_name):
 
     if status and status != (doc.get("custom_reporting_status") or "").lower():
         doc.db_set("custom_reporting_status", status)
+    if status == "rejected" and doc.get("custom_einvoice_status") == EINVOICE_STATUS_SENT:
+        doc.db_set("custom_einvoice_status", EINVOICE_STATUS_REJECTED)
 
     if status == "reported" and _flag(adapter, "ATTACH_DOCUMENTS_IN_SYNC", True):
         attach_missing_documents(doctype, invoice_name)

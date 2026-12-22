@@ -111,6 +111,7 @@ frappe.query_reports["E-Invoice Daily Reconciliation"] = {
 // ---------------------------------------------------------------- drawer
 const EINV_STATUS_PILL = {
 	Success: ["blue", __("Sent")],
+	Rejected: ["red", __("Rejected")],
 	"Not Submitted": ["orange", __("Not Sent")],
 	Queued: ["purple", __("Queued")],
 	"": ["gray", __("Never Sent")],
