@@ -367,6 +367,10 @@ def send_failed_einvoice_email():
 		message=message,
 		reference_doctype=SETTINGS,
 		reference_name=SETTINGS,
+		# Every recipient in "To" on each copy, so all of them see who else
+		# got the list and Reply all reaches the whole group. Frappe's
+		# default shows only the receiving address (Newcom, 22 Dec 2026).
+		expose_recipients="header",
 	)
 	return {"recipients": recipients, "invoices": len(rows), "sent_at": now_datetime()}
 
