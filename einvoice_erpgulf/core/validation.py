@@ -235,6 +235,29 @@ def customer_identifier_missing(customer, endpoint_id, commercial=False):
     return missing
 
 
+def foreign_commercial_missing(customer):
+    """What a customer outside the UAE still needs on a Commercial Invoice /
+    Commercial Credit Note (480 / 81): its home-country commercial
+    registration as Commercial/Trade license, number and issuing authority.
+    Marmin: "Buyer legal registration identifier is mandatory for out of scope
+    invoices" (sandbox 22 Dec 2026, Bahrain buyer: CR number + authority
+    approved). Finance chose this route on 23 Dec 2026 (Vinayak's advice).
+    customer is a Customer document or dict."""
+    if customer.get("custom_is_b2c_customer"):
+        return []
+    missing = []
+    id_type = (customer.get("custom_legal_registration_identifier_type") or "").strip()
+    if id_type and id_type != TRADE_LICENSE:
+        missing.append(_("Legal Registration Identifier Type: select 'Commercial/Trade license' or leave it empty"))
+    if not (customer.get("custom_trade_license_number") or customer.get("trade_licence_no") or "").strip():
+        missing.append(_("Trade License Number: the customer's commercial registration (CR) number in its own country"))
+    if not (customer.get("custom_legal_registration_authority") or "").strip():
+        missing.append(
+            _("Legal Registration Authority: the body that issued the CR, e.g. Ministry of Industry and Commerce, Bahrain")
+        )
+    return missing
+
+
 def is_commercial_document(doc):
     """Sales Invoice / Sales Order / Quotation that is (or will be) reported as
     a Commercial Invoice or Commercial Credit Note: the same rule as the
@@ -270,6 +293,11 @@ def customer_einvoice_problems(customer, address_name=None, export=False, commer
         identifiers = customer_identifier_missing(
             frappe.get_doc("Customer", customer), peppol_id, commercial=commercial
         )
+        if identifiers:
+            problems.append(("Customer", customer, identifiers))
+    elif commercial and (address.country or "").strip() and not _is_uae(address.country):
+        # A Commercial Invoice to a buyer abroad carries its home-country CR.
+        identifiers = foreign_commercial_missing(frappe.get_doc("Customer", customer))
         if identifiers:
             problems.append(("Customer", customer, identifiers))
     missing = [label for field, label in get_address_required_fields() if not (address.get(field) or "").strip()]

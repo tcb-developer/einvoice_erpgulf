@@ -1386,7 +1386,34 @@ class MarminAdapter(BaseAdapter):
                 "tax_scheme": "VAT",
             }
 
+        # A Commercial Invoice / Credit Note (480 / 81) to a buyer outside the
+        # UAE carries the buyer's home-country commercial registration (CR) as
+        # its legal registration: Marmin rejects it otherwise ("Buyer legal
+        # registration identifier is mandatory for out of scope invoices",
+        # sandbox 22 Dec 2026; Finance chose this route on 23 Dec 2026).
+        if country_code != "AE" and _marmin_sales_invoice_type_code(doc) in COMMERCIAL_TYPE_CODES:
+            party.update(self._foreign_buyer_legal_registration(doc, customer_doc))
+
         return party
+
+    def _foreign_buyer_legal_registration(self, doc, customer_doc):
+        """scheme_agency_id / company_id / authority_name for a buyer abroad on
+        a Commercial Invoice, from the Customer's Trade License fields."""
+        from einvoice_erpgulf.core.validation import foreign_commercial_missing
+
+        missing = foreign_commercial_missing(customer_doc)
+        if missing:
+            frappe.throw(
+                _(
+                    "Customer {0} is outside the UAE and this is a Commercial Invoice, so Marmin "
+                    "needs the customer's commercial registration. Fill in on the Customer: {1}"
+                ).format(doc.customer, "; ".join(missing))
+            )
+        return {
+            "scheme_agency_id": "TL",
+            "company_id": (customer_doc.get("custom_trade_license_number") or customer_doc.get("trade_licence_no")).strip(),
+            "authority_name": customer_doc.custom_legal_registration_authority.strip(),
+        }
 
     def _build_invoice_line(
         self, item, default_vat_category, default_vat_rate, default_exemption_label
