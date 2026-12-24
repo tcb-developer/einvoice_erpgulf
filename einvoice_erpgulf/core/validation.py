@@ -341,6 +341,19 @@ def validate_customer_einvoice_details(doc, method=None):
         )
         for dt, name, labels in problems
     )
+    if doc.doctype == "Quotation":
+        # Quotation: a warning only, so a quote can still be given (22 Dec 2026).
+        # Sales Order and Sales Invoice still stop on the same check.
+        frappe.msgprint(
+            _(
+                "This {0} is submitted, but customer {1} is missing details needed for its "
+                "e-invoice. Fill these in before the Sales Order, which cannot be submitted "
+                "without them:{2}"
+            ).format(_(doc.doctype), frappe.bold(customer), blocks),
+            title=_("E-Invoice details missing"),
+            indicator="orange",
+        )
+        return
     frappe.throw(
         _(
             "This {0} cannot be submitted because customer {1} is missing details "
