@@ -572,9 +572,13 @@ def build_credit_note(doc):
         frappe.throw(_("The entry has no amount for the customer to send as an e-invoice."), title=_("E-Invoice"))
 
     vat_category = doc.get("custom_vat_category") or default_vat_category(doc)
-    vat_rate = round(vat / net * 100, 2) if vat else 0
-    if vat_category == VAT_STANDARD and not vat:
-        vat_rate = 5.0  # chosen by the user on an entry without a VAT line
+    if vat_category == VAT_STANDARD:
+        # The VAT account's Tax Rate, else 5%. Not VAT / net: on small amounts
+        # that rounds off the rate (1.43 / 28.57 = 5.01%) and Marmin rejects
+        # anything but 5.00 for S. validate_vat_amount already checked the VAT.
+        vat_rate = _vat_rate(doc)[0]
+    else:
+        vat_rate = round(vat / net * 100, 2) if vat else 0
 
     item = frappe.get_cached_doc("Item", item_code)
     company_currency = frappe.get_cached_value("Company", doc.company, "default_currency")
