@@ -12,7 +12,10 @@ It lists every submitted Sales Invoice of an e-invoicing Company that
   The submit time is the invoice's modified time (the e-invoice status
   writes do not change it); a later edit only delays the alert.
 with the reason. The job runs as hourly_long (long queue) so it still runs
-when the default queue, which sends the e-invoices, is stuck. An invoice keeps appearing every hour until its e-invoice is
+when the default queue, which sends the e-invoices, is stuck. It sends only
+between SEND_FROM_HOUR and midnight, system time (Newcom, 26 Dec 2026); the
+list is the current state, so the first email of the day also shows what
+failed overnight. An invoice keeps appearing every hour until its e-invoice is
 created, or until a System Manager excludes it from the Sales Invoice
 (E-Invoice > Exclude from Failure Email).
 """
@@ -33,6 +36,10 @@ STUCK_AFTER_MINUTES = 60
 MAX_ROWS = 200
 REASON_LENGTH = 300
 SENDER_NAME = "Newcom E Invoicing"
+# Hours (system time zone, Asia/Dubai) in which the hourly email may go out:
+# 9:00 AM up to midnight.
+SEND_FROM_HOUR = 9
+SEND_UNTIL_HOUR = 24
 FAIL_WORDS = ("fail", "reject", "error", "invalid")
 
 NO_REASON = "No reason was recorded. Open the invoice and use E-Invoice > Send Invoice to try again."
@@ -361,9 +368,16 @@ def email_sender(rows=None):
 	return formataddr((name, account.email_id))
 
 
+def in_sending_hours(now=None):
+	"""True from SEND_FROM_HOUR:00 up to midnight, system time."""
+	return SEND_FROM_HOUR <= (now or now_datetime()).hour < SEND_UNTIL_HOUR
+
+
 def send_failed_einvoice_email():
 	"""Scheduled hourly (hooks.py). Queues one email; nothing when there is
-	nothing to report or nobody to tell."""
+	nothing to report, nobody to tell, or it is outside the sending hours."""
+	if not in_sending_hours():
+		return None
 	if not frappe.db.exists("DocType", SETTINGS):
 		return None
 	recipients = get_recipients()
