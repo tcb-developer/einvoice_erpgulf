@@ -116,6 +116,10 @@ def get_ui_labels(company: str):
 		)
 		from einvoice_erpgulf.core.validation import purchase_einvoicing_enabled
 		labels["purchase_einvoice_enabled"] = purchase_einvoicing_enabled(company)
+		# Send Anyway button: only for invoices dated on or after this.
+		from einvoice_erpgulf.core.sales_status import einvoice_start_date
+		start = einvoice_start_date()
+		labels["einvoice_start_date"] = str(start) if start else None
 		return labels
 	except Exception:
 		return {}

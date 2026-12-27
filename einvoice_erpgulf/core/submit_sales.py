@@ -259,8 +259,10 @@ def send_einvoice_job(invoice_name):
     return result
 
 
-def send_einvoice_now(invoice_name, interactive=False):
-    """Send one submitted Sales Invoice, at most once at a time."""
+def send_einvoice_now(invoice_name, interactive=False, anyway=False):
+    """Send one submitted Sales Invoice, at most once at a time. anyway=True
+    (Send Anyway button only) also sends an invoice that never entered
+    e-invoicing."""
     if not _acquire_send_lock(invoice_name):
         if interactive:
             frappe.msgprint(
@@ -269,7 +271,7 @@ def send_einvoice_now(invoice_name, interactive=False):
             )
         return {"result": "busy"}
     try:
-        return _send_einvoice(invoice_name, interactive)
+        return _send_einvoice(invoice_name, interactive, anyway)
     finally:
         _release_send_lock(invoice_name)
 
@@ -337,7 +339,7 @@ def _record_success(doc, adapter, settings, attempts, status_code, response_text
     return {"result": "sent", "document_id": document_id}
 
 
-def _send_einvoice(invoice_name, interactive):
+def _send_einvoice(invoice_name, interactive, anyway=False):
     doc = frappe.get_doc("Sales Invoice", invoice_name)
     if doc.docstatus != 1 or not _einvoicing_enabled(doc.company):
         values = {"custom_einvoice_next_retry": None}
@@ -376,7 +378,7 @@ def _send_einvoice(invoice_name, interactive):
             )
         return {"result": "already_sent", "document_id": doc.custom_document_id}
 
-    if not entered_einvoicing(doc):
+    if not anyway and not entered_einvoicing(doc):
         if interactive:
             frappe.msgprint(_never_entered_message(doc.name), title=_("E-Invoice"), indicator="orange")
         return {"result": "not_einvoice"}
@@ -444,6 +446,53 @@ def generate_and_send_einvoice(doc: Union[Document, str], method: Optional[str] 
 
     frappe.has_permission("Sales Invoice", "read", doc=doc.name, throw=True)
     return send_einvoice_now(doc.name, interactive=True)
+
+
+SEND_ANYWAY_ROLE = "System Manager"
+
+
+@frappe.whitelist(methods=["POST"])
+def send_einvoice_anyway(invoice_name: str):
+    """Send Anyway button (System Manager only): send a submitted invoice that
+    never entered e-invoicing because it was submitted while e-invoicing was
+    off. Only for a Posting Date on or after the E-Invoice Starting Date.
+    After this one send it is an ordinary e-invoice (retries, Send Invoice
+    button, failure email)."""
+    frappe.only_for(SEND_ANYWAY_ROLE, message=True)
+    frappe.has_permission("Sales Invoice", "read", doc=invoice_name, throw=True)
+    doc = frappe.get_doc("Sales Invoice", invoice_name)
+    if doc.docstatus != 1:
+        frappe.throw(_("Sales Invoice {0} is not submitted, so it cannot be sent.").format(invoice_name))
+    if not _einvoicing_enabled(doc.company):
+        frappe.throw(
+            _("E-invoicing is switched off for company {0}. Switch it on first.").format(doc.company)
+        )
+    if entered_einvoicing(doc) or _has_document_id(doc.custom_document_id):
+        # Already an e-invoice: the normal rules apply (Send Invoice button).
+        return send_einvoice_now(invoice_name, interactive=True)
+
+    # Only invoices dated on or after the E-Invoice Starting Date (Newcom, 27 Dec 2026).
+    from frappe.utils import formatdate, getdate
+    from einvoice_erpgulf.core.sales_status import einvoice_start_date
+
+    start = einvoice_start_date()
+    if start and getdate(doc.posting_date) < start:
+        frappe.throw(
+            _(
+                "Sales Invoice {0} is dated {1}, before the E-Invoice Starting Date {2}, "
+                "so it cannot be sent with Send Anyway."
+            ).format(invoice_name, formatdate(doc.posting_date), formatdate(start))
+        )
+
+    result = send_einvoice_now(invoice_name, interactive=True, anyway=True) or {}
+    if result.get("result") != "busy":
+        doc.add_comment(
+            "Comment",
+            _("Sent for e-invoicing with Send Anyway by {0}. It was submitted while e-invoicing was off.").format(
+                frappe.utils.get_fullname(frappe.session.user)
+            ),
+        )
+    return result
 
 
 def retry_unsent_einvoices():

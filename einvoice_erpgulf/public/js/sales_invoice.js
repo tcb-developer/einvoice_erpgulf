@@ -13,6 +13,7 @@ frappe.ui.form.on("Sales Invoice", {
                 return;
             }
             add_send_invoice_button(frm);
+            add_send_anyway_button(frm, labels);
             add_failure_email_button(frm);
         });
     }
@@ -67,6 +68,55 @@ function add_send_invoice_button(frm) {
                 }
             });
 
+        },
+        __("E-Invoice")
+    );
+}
+
+// Send Anyway (System Manager only): an invoice submitted while e-invoicing
+// was off is never sent by the normal rules; this sends it once, after a
+// confirmation. Only for a Posting Date on or after the E-Invoice Starting
+// Date. Server: core/submit_sales.py send_einvoice_anyway.
+function add_send_anyway_button(frm, labels) {
+    const is_manager = frappe.session.user === "Administrator" || frappe.user.has_role("System Manager");
+    if (!is_manager || einvoice_entered(frm.doc)) {
+        return;
+    }
+    const start = (labels || {}).einvoice_start_date;
+    if (start && (frm.doc.posting_date || "") < start) {
+        return;
+    }
+    if ((frm.doc.custom_einvoice_status || "Not Submitted") !== "Not Submitted") {
+        return;
+    }
+    frm.add_custom_button(
+        __("Send Anyway"),
+        () => {
+            frappe.warn(
+                __("Send this invoice for e-invoicing?"),
+                __(
+                    "Sales Invoice {0} was submitted while e-invoicing was switched off, so it was never sent. Send Anyway creates its e-invoice now and sends it to the e-invoicing network. Once it is accepted it cannot be withdrawn.",
+                    [frappe.utils.escape_html(frm.doc.name)]
+                ),
+                () => {
+                    frappe.call({
+                        method: "einvoice_erpgulf.core.submit_sales.send_einvoice_anyway",
+                        args: { invoice_name: frm.doc.name },
+                        freeze: true,
+                        freeze_message: __("Generating and sending E-Invoice..."),
+                        callback(r) {
+                            if (!r.exc) {
+                                const result = (r.message || {}).result;
+                                if (result === "sent" || result === "already_at_provider") {
+                                    frappe.msgprint(__("E-Invoice processed successfully"));
+                                }
+                                frm.reload_doc();
+                            }
+                        },
+                    });
+                },
+                __("Send Anyway")
+            );
         },
         __("E-Invoice")
     );
