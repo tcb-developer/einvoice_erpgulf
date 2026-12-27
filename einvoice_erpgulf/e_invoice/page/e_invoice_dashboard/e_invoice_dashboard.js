@@ -8,7 +8,7 @@ const EINV_DASH_REPORT = "E-Invoice Sales Register";
 // Card key (a status group of core/sales_status.py, also the report's Status
 // filter value), title, note and accent colour. Counts come from the server.
 const EINV_DASH_GROUPS = [
-	{ key: "submitted", section: "pipeline", title: "All Submitted", note: "Submitted Sales Invoices", color: "#5B6B7F" },
+	{ key: "submitted", section: "pipeline", title: "All Submitted", note: "Every submitted Sales Invoice", color: "#5B6B7F" },
 	{ key: "success", section: "pipeline", title: "Success From ASP", note: "Accepted by the provider", color: "#2F7BEA" },
 	{ key: "reported", section: "pipeline", title: "Reported", note: "Accepted by the FTA", color: "#30A66D" },
 	{ key: "waiting", section: "pipeline", title: "Waiting for FTA", note: "Accepted, FTA not reported yet", color: "#D6A21E" },
@@ -410,7 +410,10 @@ function einv_dash_sections_html(card_html) {
 
 function einv_dash_render_groups($body, dash, data) {
 	const cards = data.cards || {};
-	const submitted = (cards.submitted || {}).count || 0;
+	// All Submitted has every submitted invoice; the other cards' shares use the
+	// submitted invoices in scope (E-Invoice Starting Date rule).
+	const all_submitted = (cards.submitted || {}).count || 0;
+	const submitted = data.in_scope === undefined ? all_submitted : data.in_scope;
 	const all_docs = submitted + ((cards.cancelled || {}).count || 0);
 	const pct = (part, whole) => (whole ? (part * 100) / whole : 0);
 	const pct_text = (value) => (value > 0 && value < 0.1 ? "<0.1" : format_number(value, null, 1));
@@ -421,7 +424,7 @@ function einv_dash_render_groups($body, dash, data) {
 		// Cancelled, its share of all documents; otherwise its share of submitted.
 		let share, share_text;
 		if (group.key === "submitted") {
-			share = pct(data.sent || 0, submitted);
+			share = pct(data.sent || 0, all_submitted);
 			share_text = __("{0}% sent to the provider", [pct_text(share)]);
 		} else if (group.key === "not_submitted") {
 			const ns = data.not_submitted || {};
@@ -441,7 +444,8 @@ function einv_dash_render_groups($body, dash, data) {
 		const amount = data.currency
 			? `<div class="einv-group__amount">${format_currency(card.amount, data.currency, 0)}</div>`
 			: "";
-		let href = einv_dash_report_url(dash, { status: group.key });
+		// All Submitted opens every submitted invoice of the period.
+		let href = einv_dash_report_url(dash, group.key === "submitted" ? { status: group.key, from_start_date: 0 } : { status: group.key });
 		if (group.key === "not_submitted") {
 			// All Not Submitted ticked: the report gets every date, without the starting date rule.
 			const ns = data.not_submitted || {};
@@ -659,13 +663,13 @@ function einv_dash_split_html(stage_list, stages, label) {
 // ---------------------------------------------------------------- help ("i" button)
 // Short, plain help for Finance users: one line per card, chart and the list.
 const EINV_HELP_CARDS = {
-	submitted: "All submitted invoices and credit notes.",
+	submitted: "Every submitted invoice and credit note in the period.",
 	success: "Accepted by the provider.",
 	reported: "Accepted by the FTA. Nothing to do.",
 	waiting: "Accepted by the provider. FTA reply pending.",
 	rejected: "Refused by the provider or the FTA. Check the reason and send again.",
 	failed: "Delivery failed. Check the reason and send again.",
-	not_submitted: "No e-invoice yet. Counted from the E-Invoice Starting Date in E-Invoice Settings. Tick All Not Submitted to see every date.",
+	not_submitted: "No e-invoice yet. Tick All Not Submitted to see every date.",
 	cancelled: "Cancelled invoices. These are not sent.",
 };
 
@@ -677,7 +681,7 @@ function einv_dash_show_help() {
 	});
 	dialog.fields_dict.help.$wrapper.html(`
 		<div class="einv-help">
-			<p class="einv-help__intro">${__("Everything follows the Company and Duration filters at the top, starting from the E-Invoice Starting Date. Older invoices count only if they were sent for e-invoicing. Amounts show only when one Company is selected. The label next to the title is green when that Company sends e-invoices and red when it does not.")}</p>
+			<p class="einv-help__intro">${__("Everything follows the Company and Duration filters and starts from the E-Invoice Starting Date, plus older invoices sent for e-invoicing. All Submitted counts every submitted invoice. Amounts show for one Company only. The green or red label shows whether that Company sends e-invoices.")}</p>
 			<h5>${__("Cards")}</h5>
 			${EINV_DASH_GROUPS.map((g) => row(__(g.title), __(EINV_HELP_CARDS[g.key]))).join("")}
 			<p class="einv-help__tip">${__("Click a card to see those invoices in the E-Invoice Sales Register.")}</p>

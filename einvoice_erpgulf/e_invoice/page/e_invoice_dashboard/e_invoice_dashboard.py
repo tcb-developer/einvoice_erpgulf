@@ -336,6 +336,15 @@ def get_dashboard_data(company=None, from_date=None, to_date=None, all_not_submi
 	if window["all"]:
 		cards["not_submitted"] = _all_not_submitted(company)
 		stages[ss.NOT_SUBMITTED] = cards["not_submitted"]["count"]
+	# All Submitted counts every submitted invoice of the period, without the
+	# starting date rule; the other cards' shares use the invoices in scope.
+	in_scope = cards["submitted"]["count"]
+	all_submitted = frappe.get_list(
+		"Sales Invoice",
+		filters=filters + [["docstatus", "=", 1]],
+		fields=["count(name) as count", "sum(base_grand_total) as amount"],
+	)[0]
+	cards["submitted"] = {"count": cint(all_submitted.count), "amount": flt(all_submitted.amount)}
 	sent = sum(stages[s] for s in (ss.REPORTED, ss.WAITING, ss.REJECTED, ss.FAILED))
 	return {
 		"company": company or "",
@@ -344,6 +353,7 @@ def get_dashboard_data(company=None, from_date=None, to_date=None, all_not_submi
 		"einvoice_enabled": _einvoice_enabled(company) if company else None,
 		"currency": frappe.get_cached_value("Company", company, "default_currency") if company else None,
 		"cards": cards,
+		"in_scope": in_scope,
 		"not_submitted": {
 			"from": str(window["from"]) if window["from"] else "",
 			"to": str(window["to"]) if window["to"] else "",
