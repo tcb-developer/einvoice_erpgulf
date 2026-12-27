@@ -8,7 +8,7 @@ const EINV_DASH_REPORT = "E-Invoice Sales Register";
 // Card key (a status group of core/sales_status.py, also the report's Status
 // filter value), title, note and accent colour. Counts come from the server.
 const EINV_DASH_GROUPS = [
-	{ key: "submitted", section: "pipeline", title: "All Submitted", note: "Every submitted Sales Invoice", color: "#5B6B7F" },
+	{ key: "submitted", section: "pipeline", title: "All Submitted", note: "Submitted Sales Invoices", color: "#5B6B7F" },
 	{ key: "success", section: "pipeline", title: "Success From ASP", note: "Accepted by the provider", color: "#2F7BEA" },
 	{ key: "reported", section: "pipeline", title: "Reported", note: "Accepted by the FTA", color: "#30A66D" },
 	{ key: "waiting", section: "pipeline", title: "Waiting for FTA", note: "Accepted, FTA not reported yet", color: "#D6A21E" },
@@ -267,13 +267,27 @@ frappe.pages["e-invoice-dashboard"].on_page_load = function (wrapper) {
 			dash.all_not_submitted = value;
 			einv_dash_store_write({ all_not_submitted: value });
 			einv_dash_load($body, dash);
+			// The Sales Invoices list follows the All Submitted card.
+			if (dash.list) {
+				dash.list.state.page = 1;
+				dash.list.load();
+			}
 		},
 	});
-	fields.all_not_submitted.$wrapper.attr("title", __("Ticked: the Not Submitted card shows invoices of every date. Not ticked: it starts from the E-Invoice Starting Date in E-Invoice Settings."));
+	fields.all_not_submitted.$wrapper.attr("title", __("Ticked: the Not Submitted and All Submitted cards and the Sales Invoices list show invoices of every date. Not ticked: they start from the E-Invoice Starting Date in E-Invoice Settings."));
 
 	toggle_dates("all");
 	page.set_secondary_action(__("Refresh"), refresh, "refresh");
 	page.add_action_icon("solid-info", () => einv_dash_show_help(), "einv-dash__help", __("What this dashboard shows"));
+
+	// The attention button lists its invoices in a popup. Ctrl or Cmd click
+	// still opens the report in a new tab.
+	$body.on("click", ".einv-alert", (e) => {
+		if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+		e.preventDefault();
+		e.stopPropagation();
+		einv_dash_show_attention(dash);
+	});
 
 	// Customer rows open the report for that customer's invoices needing attention.
 	$body.on("click", ".einv-cust-bar", (e) => {
@@ -311,7 +325,7 @@ frappe.pages["e-invoice-dashboard"].on_page_load = function (wrapper) {
 		toggle_dates(duration);
 		dash.list = new EInvoiceSalesList(
 			$body.find(".einv-dash__list"),
-			() => ({ company: dash.company, ...dash.range }),
+			() => ({ company: dash.company, ...dash.range, all: dash.all_not_submitted }),
 			saved.list || {},
 			(list) => einv_dash_store_write({ list })
 		);
@@ -338,7 +352,6 @@ function einv_dash_period_text(range) {
 }
 
 function einv_dash_render_scope($body, dash) {
-	const company = dash.company ? frappe.utils.escape_html(dash.company) : __("All Companies");
 	// The E-Invoice Starting Date is the earliest date shown; older invoices
 	// count only when they were sent for e-invoicing.
 	const start = dash.start_date;
@@ -346,9 +359,7 @@ function einv_dash_render_scope($body, dash) {
 	const range = floored ? { from: start, to: dash.range.to } : dash.range;
 	const title = floored ? __("From the E-Invoice Starting Date. Older invoices sent for e-invoicing are included.") : "";
 	$body.find(".einv-dash__scope").html(
-		`<span class="einv-scope__company">${company}</span>
-		<span class="einv-scope__sep" aria-hidden="true">&middot;</span>
-		<span class="einv-scope__period" title="${frappe.utils.escape_html(title)}">${__("Sales Invoices")}, ${einv_dash_period_text(range)}</span>`
+		`<span class="einv-scope__period" title="${frappe.utils.escape_html(title)}">${__("Sales Invoices")}, ${einv_dash_period_text(range)}</span>`
 	);
 }
 
@@ -410,8 +421,8 @@ function einv_dash_sections_html(card_html) {
 
 function einv_dash_render_groups($body, dash, data) {
 	const cards = data.cards || {};
-	// All Submitted has every submitted invoice; the other cards' shares use the
-	// submitted invoices in scope (E-Invoice Starting Date rule).
+	// All Submitted can count every date (All Not Submitted ticked); the other
+	// cards' shares use the submitted invoices in scope (E-Invoice Starting Date rule).
 	const all_submitted = (cards.submitted || {}).count || 0;
 	const submitted = data.in_scope === undefined ? all_submitted : data.in_scope;
 	const all_docs = submitted + ((cards.cancelled || {}).count || 0);
@@ -444,12 +455,10 @@ function einv_dash_render_groups($body, dash, data) {
 		const amount = data.currency
 			? `<div class="einv-group__amount">${format_currency(card.amount, data.currency, 0)}</div>`
 			: "";
-		// All Submitted opens every submitted invoice of the period.
-		let href = einv_dash_report_url(dash, group.key === "submitted" ? { status: group.key, from_start_date: 0 } : { status: group.key });
-		if (group.key === "not_submitted") {
-			// All Not Submitted ticked: the report gets every date, without the starting date rule.
-			const ns = data.not_submitted || {};
-			if (ns.all) href = einv_dash_report_url(dash, { status: group.key, from_date: "", to_date: "", from_start_date: 0 });
+		let href = einv_dash_report_url(dash, { status: group.key });
+		if ((data.not_submitted || {}).all && (group.key === "not_submitted" || group.key === "submitted")) {
+			// All Not Submitted ticked: these two cards count every date, without the starting date rule.
+			href = einv_dash_report_url(dash, { status: group.key, from_date: "", to_date: "", from_start_date: 0 });
 		}
 		return `
 			<a class="einv-group" href="${href}"
@@ -475,10 +484,15 @@ function einv_dash_render_groups($body, dash, data) {
 	if (attention) {
 		$alert
 			.attr("href", einv_dash_report_url(dash, { status: "needs_attention" }))
+			.attr("aria-label", attention === 1 ? __("1 invoice needs attention. Review it.") : __("{0} invoices need attention. Review them.", [attention]))
 			.html(`<span class="einv-alert__dot" aria-hidden="true"></span>
-				<span>${attention === 1 ? __("1 invoice needs attention") : __("{0} invoices need attention", [format_number(attention, null, 0)])}</span>
-				<span class="einv-alert__cta">${__("Review")} &rarr;</span>`)
+				<span class="einv-alert__text"><strong class="einv-alert__count">${format_number(attention, null, 0)}</strong> ${attention === 1 ? __("invoice needs attention") : __("invoices need attention")}</span>
+				<span class="einv-alert__cta">${__("Review")}<span class="einv-alert__arrow" aria-hidden="true">&rarr;</span></span>`)
 			.prop("hidden", false);
+		// Replay the entrance each time the numbers load.
+		$alert.removeClass("is-in");
+		$alert[0].offsetWidth;
+		$alert.addClass("is-in");
 	} else {
 		$alert.prop("hidden", true);
 	}
@@ -663,7 +677,7 @@ function einv_dash_split_html(stage_list, stages, label) {
 // ---------------------------------------------------------------- help ("i" button)
 // Short, plain help for Finance users: one line per card, chart and the list.
 const EINV_HELP_CARDS = {
-	submitted: "Every submitted invoice and credit note in the period.",
+	submitted: "Submitted invoices and credit notes. Tick All Not Submitted to count every date.",
 	success: "Accepted by the provider.",
 	reported: "Accepted by the FTA. Nothing to do.",
 	waiting: "Accepted by the provider. FTA reply pending.",
@@ -673,6 +687,168 @@ const EINV_HELP_CARDS = {
 	cancelled: "Cancelled invoices. These are not sent.",
 };
 
+// ---------------------------------------------------------------- attention popup
+// Stage text in the popup; a Not Submitted invoice here was tried and not accepted.
+const EINV_ATTENTION_STAGE = { "Not Submitted": "Not accepted" };
+
+// Invoices needing attention, grouped by what has to be fixed: each reason
+// shows its fix once, then its invoices. The button opens the same invoices
+// in the E-Invoice Sales Register.
+function einv_dash_show_attention(dash) {
+	const esc = frappe.utils.escape_html;
+	const n = (v) => format_number(v, null, 0);
+	const stage_text = (stage) => __(EINV_ATTENTION_STAGE[stage] || stage);
+	const report_url = einv_dash_report_url(dash, { status: "needs_attention" });
+	const dialog = new frappe.ui.Dialog({
+		title: __("Invoices needing attention"),
+		size: "large",
+		fields: [{ fieldtype: "HTML", fieldname: "list" }],
+		primary_action_label: __("Open in Report"),
+		primary_action: () => {
+			dialog.hide();
+			// Same as clicking a link: the report reads its filters from the route.
+			const url = new URL(report_url, window.location.origin);
+			frappe.route_options = Object.fromEntries(url.searchParams.entries());
+			frappe.set_route(url.pathname);
+		},
+		secondary_action_label: __("Close"),
+		secondary_action: () => dialog.hide(),
+	});
+	dialog.$wrapper.addClass("einv-att-dialog");
+	// A new popup is built each time; drop this one once it is closed.
+	dialog.$wrapper.on("hidden.bs.modal", () => dialog.$wrapper.remove());
+	dialog.$wrapper.find(".modal-title").after(
+		`<div class="einv-att__sub">${esc(dash.company || __("All Companies"))} &middot; ${einv_dash_period_text(dash.range)}</div>`
+	);
+	const $primary = dialog.get_primary_btn().addClass("einv-att__report").prop("disabled", true);
+	$primary.html(`${__("Open in Report")}<span class="einv-att__report-arrow" aria-hidden="true">&rarr;</span>`);
+	dialog.custom_actions.html(`<p class="einv-att__foot"></p>`);
+	const $box = dialog.fields_dict.list.$wrapper;
+	$box.html(`
+		<div class="einv-att">
+			<div class="einv-att__summary">
+				<dl class="einv-att__stats">
+					<div><dt>${__("Invoices")}</dt><dd class="einv-att__count-text">&hellip;</dd></div>
+					<div><dt>${__("Customers")}</dt><dd class="einv-att__customers">&hellip;</dd></div>
+					<div><dt>${__("Amount")}</dt><dd class="einv-att__total">&hellip;</dd></div>
+				</dl>
+				<div class="einv-att__split">
+					<div class="einv-att__bar" aria-hidden="true"></div>
+					<div class="einv-att__stages"></div>
+				</div>
+			</div>
+			<div class="einv-att__tools">
+				<label class="einv-att__search-wrap" for="einv-att-search">
+					<svg class="einv-att__search-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+					<input type="search" class="einv-att__search" id="einv-att-search" placeholder="${__("Search invoice, customer or reason")}" aria-label="${__("Search invoice, customer or reason")}">
+				</label>
+				<span class="einv-att__groups-count"></span>
+			</div>
+			<div class="einv-att__scroll" tabindex="0" aria-label="${__("Invoices needing attention")}">
+				<div class="einv-att__list">${Array.from({ length: 4 }, () => `<div class="einv-att__row is-placeholder"><div class="einv-skel einv-skel--sm"></div></div>`).join("")}</div>
+				<div class="einv-att__none" hidden>${__("No invoices match the search.")}</div>
+			</div>
+		</div>`);
+	dialog.show();
+
+	frappe
+		.xcall(`${EINV_DASH_METHOD}.get_attention_invoices`, {
+			company: dash.company || "",
+			from_date: dash.range.from || "",
+			to_date: dash.range.to || "",
+		})
+		.then((data) => {
+			const rows = data.rows || [];
+			const total = data.total || 0;
+			$box.find(".einv-att__count-text").text(n(total));
+			if (!rows.length) {
+				$box.find(".einv-att__customers").text("0");
+				$box.find(".einv-att__total").text("-");
+				$box.find(".einv-att__list").html(`<div class="einv-att__empty">${__("No invoices need attention for these filters.")}</div>`);
+				$box.find(".einv-att__search").prop("disabled", true);
+				return;
+			}
+
+			// Summary: customers, amount (one currency only) and the stage split.
+			const customers = new Set(rows.map((r) => r.customer));
+			const currencies = new Set(rows.map((r) => r.currency));
+			const amount = rows.reduce((sum, r) => sum + flt(r.grand_total), 0);
+			$box.find(".einv-att__customers").text(n(customers.size));
+			$box.find(".einv-att__total").text(currencies.size === 1 ? format_currency(amount, rows[0].currency) : __("Mixed currencies"));
+			const stages = {};
+			rows.forEach((r) => (stages[r.stage] = (stages[r.stage] || 0) + 1));
+			const order = Object.keys(stages).sort((x, y) => stages[y] - stages[x]);
+			$box.find(".einv-att__bar").html(order.map((st) => `<span style="flex: ${stages[st]}; background: ${EINV_STAGE_COLORS[st] || "#8D99A6"}"></span>`).join(""));
+			$box.find(".einv-att__stages").html(order.map((st) => `<span class="einv-att__chip"><i style="background: ${EINV_STAGE_COLORS[st] || "#8D99A6"}"></i>${esc(stage_text(st))} <b>${n(stages[st])}</b></span>`).join(""));
+
+			// Groups by reason, biggest first; invoices keep the latest-first order.
+			const groups = [];
+			const by_reason = {};
+			rows.forEach((r) => {
+				const key = r.reason || __("Unknown reason");
+				if (!by_reason[key]) groups.push((by_reason[key] = { reason: key, hint: r.hint, rows: [] }));
+				by_reason[key].rows.push(r);
+			});
+			groups.sort((x, y) => y.rows.length - x.rows.length);
+			$box.find(".einv-att__groups-count").text(groups.length === 1 ? __("1 reason") : __("{0} reasons", [n(groups.length)]));
+			$box.find(".einv-att__list").html(groups.map((g, gi) => `
+				<section class="einv-att__group" aria-labelledby="einv-att-g${gi}">
+					<header class="einv-att__group-head">
+						<div class="einv-att__group-title">
+							<h4 class="einv-att__reason-label" id="einv-att-g${gi}">${esc(g.reason)}</h4>
+							<span class="einv-att__group-count">${n(g.rows.length)}</span>
+						</div>
+						${g.hint ? `<p class="einv-att__hint"><span class="einv-att__fix">${__("Fix")}</span>${esc(g.hint)}</p>` : ""}
+					</header>
+					${g.rows.map((r) => {
+						const date = r.posting_date ? frappe.datetime.str_to_user(r.posting_date) : "";
+						const search = `${r.name} ${r.customer || ""} ${r.customer_name || ""} ${g.reason}`.toLowerCase();
+						return `<div class="einv-att__row" data-search="${esc(search)}">
+							<div class="einv-att__inv">
+								<a class="einv-att__id" href="/app/sales-invoice/${encodeURIComponent(r.name)}">${esc(r.name)}</a>
+								${r.is_return ? `<span class="einv-att__tag">${__("Credit Note")}</span>` : ""}
+							</div>
+							<div class="einv-att__customer" title="${esc(r.customer || "")}">${esc(r.customer_name || r.customer || "")}${r.customer && r.customer !== r.customer_name ? `<span class="einv-att__cust-id">${esc(r.customer)}</span>` : ""}</div>
+							<div class="einv-att__date">${esc(date)}</div>
+							<div class="einv-att__stage" style="--einv-stage: ${EINV_STAGE_COLORS[r.stage] || "#8D99A6"}">${esc(stage_text(r.stage))}</div>
+							<div class="einv-att__amount">${format_currency(r.grand_total, r.currency)}</div>
+						</div>`;
+					}).join("")}
+				</section>`).join(""));
+			dialog.custom_actions.find(".einv-att__foot").text(
+				total > rows.length
+					? __("Showing the latest {0} of {1}. The report shows them all.", [n(rows.length), n(total)])
+					: total === 1
+					? __("The report opens with this invoice.")
+					: __("The report opens with these {0} invoices.", [n(total)])
+			);
+			$primary.prop("disabled", false);
+		})
+		.catch(() => {
+			$box.find(".einv-att__count-text, .einv-att__customers, .einv-att__total").text("-");
+			$box.find(".einv-att__list").html(`<div class="einv-att__empty is-error"><b>${__("Could not load the invoices")}</b><span>${__("Refresh the dashboard and try again, or open the report.")}</span></div>`);
+			$primary.prop("disabled", false);
+		});
+
+	$box.on("input", ".einv-att__search", (e) => {
+		const term = (e.currentTarget.value || "").trim().toLowerCase();
+		let shown = 0;
+		$box.find(".einv-att__group").each((_, group) => {
+			let in_group = 0;
+			$(group).find(".einv-att__row").each((__, row) => {
+				const match = !term || row.getAttribute("data-search").includes(term);
+				row.hidden = !match;
+				if (match) in_group++;
+			});
+			group.hidden = !in_group;
+			shown += in_group;
+		});
+		$box.find(".einv-att__none").prop("hidden", shown > 0);
+	});
+	// Opening an invoice closes the popup.
+	$box.on("click", ".einv-att__id", () => dialog.hide());
+}
+
 function einv_dash_show_help() {
 	const row = (term, text) => `<div class="einv-help__item"><div class="einv-help__term">${term}</div><div class="einv-help__text">${text}</div></div>`;
 	const dialog = new frappe.ui.Dialog({
@@ -681,7 +857,7 @@ function einv_dash_show_help() {
 	});
 	dialog.fields_dict.help.$wrapper.html(`
 		<div class="einv-help">
-			<p class="einv-help__intro">${__("Everything follows the Company and Duration filters and starts from the E-Invoice Starting Date, plus older invoices sent for e-invoicing. All Submitted counts every submitted invoice. Amounts show for one Company only. The green or red label shows whether that Company sends e-invoices.")}</p>
+			<p class="einv-help__intro">${__("Everything follows the Company and Duration filters and starts from the E-Invoice Starting Date, plus older invoices sent for e-invoicing. Amounts show for one Company only. The green or red label shows whether that Company sends e-invoices.")}</p>
 			<h5>${__("Cards")}</h5>
 			${EINV_DASH_GROUPS.map((g) => row(__(g.title), __(EINV_HELP_CARDS[g.key]))).join("")}
 			<p class="einv-help__tip">${__("Click a card to see those invoices in the E-Invoice Sales Register.")}</p>
@@ -887,7 +1063,13 @@ class EInvoiceSalesList {
 			values[key] = key === "search" ? control.$input.val() : control.get_value();
 		});
 		const range = this.get_range();
-		return Object.assign(values, this.state, { company: range.company || "", from_date: range.from, to_date: range.to, from_start_date: 1 });
+		// All Not Submitted ticked: every submitted invoice of every date, the
+		// same as the All Submitted card. Else the Duration and the E-Invoice
+		// Starting Date rule.
+		const scope = range.all
+			? { from_date: "", to_date: "", from_start_date: 0 }
+			: { from_date: range.from, to_date: range.to, from_start_date: 1 };
+		return Object.assign(values, this.state, { company: range.company || "" }, scope);
 	}
 
 	load() {
@@ -999,17 +1181,41 @@ function einv_dash_add_styles() {
 		/* top: scope + attention */
 		.einv-dash__top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 		.einv-dash__scope { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; color: var(--text-muted); font-size: var(--text-md); }
-		.einv-scope__company { font-size: var(--text-lg); font-weight: 600; color: var(--einv-ink); letter-spacing: -0.01em; }
 		.einv-alert {
-			display: inline-flex; align-items: center; gap: 10px; padding: 7px 14px; border-radius: 999px;
-			font-size: var(--text-sm); font-weight: 500; text-decoration: none;
-			color: #B42318; background: rgba(226, 76, 76, 0.08); border: 1px solid rgba(226, 76, 76, 0.22);
-			transition: background .15s, border-color .15s;
+			--einv-alert: #D92D20;
+			position: relative; display: inline-flex; align-items: center; gap: 12px; padding: 5px 5px 5px 14px; border-radius: 999px;
+			font-size: var(--text-sm); font-weight: 500; text-decoration: none; color: #B42318;
+			background: linear-gradient(180deg, rgba(254, 243, 242, 0.95), rgba(254, 228, 226, 0.85));
+			border: 1px solid rgba(217, 45, 32, 0.25);
+			box-shadow: 0 1px 2px rgba(180, 35, 24, 0.06);
+			transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease, background .18s ease;
 		}
-		.einv-alert:hover, .einv-alert:focus-visible { text-decoration: none; color: #B42318; background: rgba(226, 76, 76, 0.13); border-color: rgba(226, 76, 76, 0.4); }
-		.einv-alert__dot { width: 8px; height: 8px; border-radius: 50%; background: #E24C4C; box-shadow: 0 0 0 3px rgba(226, 76, 76, 0.18); }
-		.einv-alert__cta { font-weight: 600; }
-		[data-theme="dark"] .einv-alert, [data-theme="dark"] .einv-alert:hover { color: #FDA29B; }
+		.einv-alert.is-in { animation: einv-alert-in .35s ease-out backwards; }
+		.einv-alert:hover, .einv-alert:focus-visible {
+			text-decoration: none; color: #B42318; transform: translateY(-1px);
+			border-color: rgba(217, 45, 32, 0.45); box-shadow: 0 6px 16px rgba(180, 35, 24, 0.16);
+		}
+		.einv-alert:focus-visible { outline: 2px solid var(--einv-alert); outline-offset: 2px; }
+		.einv-alert:active { transform: translateY(0); box-shadow: 0 1px 2px rgba(180, 35, 24, 0.1); }
+		.einv-alert__dot { position: relative; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--einv-alert); }
+		.einv-alert__dot::after {
+			content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--einv-alert);
+			animation: einv-alert-ping 1.8s cubic-bezier(0, 0, .2, 1) infinite;
+		}
+		.einv-alert__count { font-weight: 700; font-variant-numeric: tabular-nums; }
+		.einv-alert__cta {
+			display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 12px; border-radius: 999px;
+			font-weight: 600; color: #fff; background: var(--einv-alert);
+			transition: background .18s ease;
+		}
+		.einv-alert:hover .einv-alert__cta, .einv-alert:focus-visible .einv-alert__cta { background: #B42318; }
+		.einv-alert__arrow { display: inline-block; transition: transform .18s ease; }
+		.einv-alert:hover .einv-alert__arrow, .einv-alert:focus-visible .einv-alert__arrow { transform: translateX(3px); }
+		@keyframes einv-alert-ping { 0% { transform: scale(1); opacity: .55; } 80%, 100% { transform: scale(2.6); opacity: 0; } }
+		@keyframes einv-alert-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+		[data-theme="dark"] .einv-alert { background: rgba(217, 45, 32, 0.14); border-color: rgba(253, 162, 155, 0.3); box-shadow: none; }
+		[data-theme="dark"] .einv-alert:hover, [data-theme="dark"] .einv-alert:focus-visible { box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35); }
+		[data-theme="dark"] .einv-alert, [data-theme="dark"] .einv-alert:hover, [data-theme="dark"] .einv-alert:focus-visible { color: #FDA29B; }
 
 		/* status cards */
 		.einv-dash__groups { display: grid; gap: 20px; }
@@ -1138,6 +1344,79 @@ function einv_dash_add_styles() {
 		.einv-help__tip { margin: 8px 0 0; font-size: var(--text-sm); color: var(--text-muted); }
 		.einv-help__term { font-weight: 600; color: var(--heading-color, var(--text-color)); }
 		.einv-help__text { color: var(--text-color); max-width: 72ch; }
+		.einv-att-dialog { --einv-att-band: var(--subtle-accent, #f8f8f8); --einv-att-hover: var(--subtle-fg, #f4f5f7); --einv-att-line: var(--border-color, #e7e9ec); --einv-att-soft: var(--subtle-fg, #f4f5f7); --einv-soft: var(--einv-att-soft); --einv-att-ink: var(--heading-color, var(--text-color)); }
+		.einv-att-dialog .modal-header .title-section { flex-direction: column; align-items: flex-start; gap: 2px; }
+		.einv-att-dialog .modal-title { font-size: var(--text-lg); font-weight: 600; color: var(--einv-att-ink); }
+		.einv-att__sub { font-size: var(--text-sm); color: var(--text-muted); }
+		.einv-att-dialog .modal-body { padding-top: 0; }
+		.einv-att-dialog .modal-footer { align-items: center; gap: 12px; }
+		.einv-att-dialog .custom-actions { flex: 1 1 auto; min-width: 0; }
+		.einv-att__foot { margin: 0; font-size: var(--text-sm); color: var(--text-muted); }
+		.einv-att__report { display: inline-flex; align-items: center; gap: 8px; }
+		.einv-att__report-arrow { display: inline-block; transition: transform .18s ease; }
+		.einv-att__report:hover .einv-att__report-arrow, .einv-att__report:focus-visible .einv-att__report-arrow { transform: translateX(3px); }
+		.einv-att { display: flex; flex-direction: column; gap: 14px; }
+		.einv-att__summary { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 32px; padding: 14px 0 16px; border-bottom: 1px solid var(--einv-att-line); }
+		.einv-att__stats { display: flex; gap: 32px; margin: 0; }
+		.einv-att__stats dt { font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.07em; color: var(--text-muted); margin-bottom: 2px; }
+		.einv-att__stats dd { margin: 0; font-size: 22px; line-height: 1.2; font-weight: 600; color: var(--einv-att-ink); font-variant-numeric: tabular-nums; }
+		.einv-att__count-text { color: #B42318 !important; }
+		.einv-att__split { display: flex; flex-direction: column; gap: 8px; min-width: 200px; flex: 0 1 280px; }
+		.einv-att__bar { display: flex; gap: 2px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--einv-att-soft); }
+		.einv-att__bar span { display: block; height: 100%; }
+		.einv-att__stages { display: flex; flex-wrap: wrap; gap: 4px 14px; justify-content: flex-end; font-size: var(--text-xs); color: var(--text-muted); }
+		.einv-att__chip { display: inline-flex; align-items: center; gap: 6px; }
+		.einv-att__chip i { width: 8px; height: 8px; border-radius: 2px; }
+		.einv-att__chip b { color: var(--einv-att-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+		.einv-att__tools { display: flex; align-items: center; gap: 12px; }
+		.einv-att__search-wrap { position: relative; flex: 1 1 auto; margin: 0; }
+		.einv-att__search-icon { position: absolute; left: 11px; top: 50%; width: 14px; height: 14px; transform: translateY(-50%); color: var(--text-muted); pointer-events: none; }
+		.einv-att__search { width: 100%; height: 34px; padding: 0 12px 0 32px; border: 1px solid var(--einv-att-line); border-radius: 8px; background: var(--control-bg, var(--einv-att-soft)); color: var(--text-color); font-size: var(--text-sm); }
+		.einv-att__search:focus { outline: none; border-color: var(--gray-500, #98a2b3); box-shadow: 0 0 0 3px var(--einv-att-soft); background: var(--card-bg, #fff); }
+		.einv-att__groups-count { flex: none; font-size: var(--text-sm); color: var(--text-muted); }
+		.einv-att__scroll { max-height: min(52vh, 480px); overflow-y: auto; overscroll-behavior: contain; margin: 0 -20px; padding: 0 20px; border-top: 1px solid var(--einv-att-line); border-bottom: 1px solid var(--einv-att-line); }
+		.einv-att__scroll:focus-visible { outline: 2px solid var(--gray-500, #98a2b3); outline-offset: -2px; }
+		.einv-att__group + .einv-att__group { border-top: 1px solid var(--einv-att-line); }
+		.einv-att__group-head { position: sticky; top: 0; z-index: 1; margin: 0 -20px; padding: 10px 20px 9px; background: var(--einv-att-band, var(--einv-att-soft)); border-bottom: 1px solid var(--einv-att-line); }
+		.einv-att__group-title { display: flex; align-items: baseline; gap: 10px; }
+		.einv-att__reason-label { margin: 0; font-size: var(--text-md); font-weight: 600; color: var(--einv-att-ink); }
+		.einv-att__group-count { font-size: var(--text-sm); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+		.einv-att__hint { display: flex; gap: 8px; margin: 4px 0 0; font-size: var(--text-sm); color: var(--text-color); max-width: 72ch; }
+		.einv-att__fix { flex: none; align-self: flex-start; margin-top: 1px; padding: 0 6px; border-radius: 4px; font-size: 10px; line-height: 18px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: #B54708; background: rgba(247, 144, 9, 0.12); }
+		.einv-att__row { display: grid; grid-template-columns: minmax(150px, auto) minmax(0, 1fr) 86px 96px minmax(110px, auto); align-items: center; gap: 16px; margin: 0 -20px; padding: 11px 20px; font-size: var(--text-sm); transition: background-color .12s ease; }
+		.einv-att__row + .einv-att__row { border-top: 1px solid var(--einv-att-line); }
+		.einv-att__row:hover { background: var(--einv-att-hover, var(--einv-att-soft)); }
+		.einv-att__row.is-placeholder { display: block; padding: 16px 20px; }
+		.einv-att__inv { display: flex; align-items: center; gap: 6px; min-width: 0; }
+		.einv-att__id { font-weight: 600; color: var(--einv-att-ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+		.einv-att__id:hover, .einv-att__id:focus-visible { color: var(--einv-att-ink); text-decoration: underline; text-underline-offset: 3px; }
+		.einv-att__tag { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; padding: 0 5px; line-height: 16px; border-radius: 4px; color: var(--text-muted); border: 1px solid var(--einv-att-line); white-space: nowrap; }
+		.einv-att__customer { min-width: 0; color: var(--text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.einv-att__cust-id { margin-left: 8px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+		.einv-att__date { color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+		.einv-att__stage { display: inline-flex; align-items: center; gap: 6px; color: var(--text-color); white-space: nowrap; }
+		.einv-att__stage::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--einv-stage); }
+		.einv-att__amount { text-align: right; font-weight: 500; color: var(--einv-att-ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+		.einv-att__empty, .einv-att__none { display: flex; flex-direction: column; gap: 4px; align-items: center; padding: 36px 16px; text-align: center; color: var(--text-muted); }
+		.einv-att__empty b { color: var(--einv-att-ink); }
+		[data-theme="dark"] .einv-att__count-text { color: #FDA29B !important; }
+		[data-theme="dark"] .einv-att__fix { color: #FEC84B; background: rgba(247, 144, 9, 0.16); }
+		@media (max-width: 767px) {
+			.einv-att__row { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 20px; }
+			.einv-att__inv { grid-column: 1; }
+			.einv-att__amount { grid-column: 2; grid-row: 1; }
+			.einv-att__customer { grid-column: 1 / -1; }
+			.einv-att__date { grid-column: 1; }
+			.einv-att__stage { grid-column: 2; justify-self: end; }
+			.einv-att__stats { gap: 20px; }
+			.einv-att__stats dd { font-size: 18px; }
+			.einv-att__split { flex-basis: 100%; }
+			.einv-att__stages { justify-content: flex-start; }
+		}
+		@media (prefers-reduced-motion: reduce) {
+			.einv-att__row, .einv-att__report-arrow { transition: none; }
+			.einv-att__report:hover .einv-att__report-arrow { transform: none; }
+		}
 
 		/* filters */
 		.einv-filters { display: grid; gap: 8px; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 14px; }
@@ -1204,8 +1483,9 @@ function einv_dash_add_styles() {
 			.einv-filter--search, .einv-filter--actions { grid-column: auto; }
 		}
 		@media (prefers-reduced-motion: reduce) {
-			.einv-group, .einv-alert, .einv-cust-bar, .einv-dash__list.is-loading .einv-table { transition: none; }
-			a.einv-group:hover { transform: none; }
+			.einv-group, .einv-alert, .einv-alert__cta, .einv-alert__arrow, .einv-cust-bar, .einv-dash__list.is-loading .einv-table { transition: none; }
+			a.einv-group:hover, .einv-alert:hover, .einv-alert:focus-visible, .einv-alert:hover .einv-alert__arrow { transform: none; }
+			.einv-alert.is-in, .einv-alert__dot::after { animation: none; }
 			.einv-skel { animation: none; }
 		}
 	</style>`).appendTo(document.head);

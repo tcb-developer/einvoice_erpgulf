@@ -137,6 +137,91 @@ def get_sales_invoices(
 	return {"total": total, "page": page, "page_size": page_size, "rows": rows}
 
 
+# Most invoices the attention popup lists; the report shows them all.
+ATTENTION_POPUP_LIMIT = 500
+
+
+@frappe.whitelist()
+def get_attention_invoices(company=None, from_date=None, to_date=None):
+	"""Invoices needing attention for the dashboard popup: the same invoices the
+	attention button counts and the E-Invoice Sales Register shows for status
+	Needs Attention, latest first, each with its stage and short reason. They
+	all went to e-invoicing, so the starting date rule keeps every one."""
+	frappe.has_permission("Sales Invoice", "read", throw=True)
+
+	filters = [["docstatus", "=", 1]]
+	if company:
+		filters.append(["company", "=", company])
+	if from_date:
+		filters.append(["posting_date", ">=", getdate(from_date)])
+	if to_date:
+		filters.append(["posting_date", "<=", getdate(to_date)])
+
+	# Light pass to pick the invoices, then read the long provider responses
+	# for the listed ones only.
+	picked = []
+	total = 0
+	for r in frappe.get_list(
+		"Sales Invoice",
+		filters=filters,
+		or_filters=ss.ATTENTION_OR_FILTERS,
+		fields=["name", "custom_einvoice_status", "custom_reporting_status", "custom_einvoice_send_attempts"],
+		order_by="posting_date desc, name desc",
+		limit_page_length=0,
+	):
+		stage = ss.stage_of(1, r.custom_einvoice_status, r.custom_reporting_status)
+		if not ss.needs_attention(stage, r.custom_einvoice_send_attempts):
+			continue
+		total += 1
+		if len(picked) < ATTENTION_POPUP_LIMIT:
+			picked.append(r.name)
+
+	rows = []
+	if picked:
+		for r in frappe.get_list(
+			"Sales Invoice",
+			filters=[["name", "in", picked]],
+			fields=[
+				"name",
+				"posting_date",
+				"customer",
+				"customer_name",
+				"company",
+				"is_return",
+				"currency",
+				"grand_total",
+				"custom_einvoice_status",
+				"custom_reporting_status",
+				"custom_submit_response",
+				"custom_document_status_response",
+			],
+			order_by="posting_date desc, name desc",
+			limit_page_length=0,
+		):
+			stage = ss.stage_of(1, r.custom_einvoice_status, r.custom_reporting_status)
+			info = ss.reason_info(
+				ss.attention_reason(
+					stage, r.custom_einvoice_status, r.custom_submit_response, r.custom_document_status_response
+				)
+			)
+			rows.append(
+				{
+					"name": r.name,
+					"posting_date": r.posting_date,
+					"customer": r.customer,
+					"customer_name": r.customer_name,
+					"company": r.company,
+					"is_return": cint(r.is_return),
+					"currency": r.currency,
+					"grand_total": flt(r.grand_total),
+					"stage": stage,
+					"reason": info["label"],
+					"hint": info["hint"],
+				}
+			)
+	return {"total": total, "limit": ATTENTION_POPUP_LIMIT, "rows": rows}
+
+
 # ---------------------------------------------------------------- cards and charts
 # Card keys (core/sales_status.py groups) in the order the dashboard shows them.
 CARD_GROUPS = ("submitted", "reported", "success", "waiting", "rejected", "failed", "not_submitted", "cancelled")
@@ -336,15 +421,16 @@ def get_dashboard_data(company=None, from_date=None, to_date=None, all_not_submi
 	if window["all"]:
 		cards["not_submitted"] = _all_not_submitted(company)
 		stages[ss.NOT_SUBMITTED] = cards["not_submitted"]["count"]
-	# All Submitted counts every submitted invoice of the period, without the
-	# starting date rule; the other cards' shares use the invoices in scope.
+	# All Not Submitted ticked: All Submitted also counts every submitted
+	# invoice of every date. The other cards' shares use the invoices in scope.
 	in_scope = cards["submitted"]["count"]
-	all_submitted = frappe.get_list(
-		"Sales Invoice",
-		filters=filters + [["docstatus", "=", 1]],
-		fields=["count(name) as count", "sum(base_grand_total) as amount"],
-	)[0]
-	cards["submitted"] = {"count": cint(all_submitted.count), "amount": flt(all_submitted.amount)}
+	if window["all"]:
+		every = frappe.get_list(
+			"Sales Invoice",
+			filters=([["company", "=", company]] if company else []) + [["docstatus", "=", 1]],
+			fields=["count(name) as count", "sum(base_grand_total) as amount"],
+		)[0]
+		cards["submitted"] = {"count": cint(every.count), "amount": flt(every.amount)}
 	sent = sum(stages[s] for s in (ss.REPORTED, ss.WAITING, ss.REJECTED, ss.FAILED))
 	return {
 		"company": company or "",
