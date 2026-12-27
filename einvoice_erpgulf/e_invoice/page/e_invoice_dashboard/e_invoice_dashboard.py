@@ -1,6 +1,8 @@
 import frappe
 from frappe import _
-from frappe.utils import cint, getdate
+from frappe.utils import add_days, add_months, cint, flt, formatdate, getdate
+
+from einvoice_erpgulf.core import sales_status as ss
 
 # Columns the list can be sorted by (request value -> SQL column).
 SORT_FIELDS = {
@@ -99,3 +101,328 @@ def get_sales_invoices(
 		page_length=page_size,
 	)
 	return {"total": total, "page": page, "page_size": page_size, "rows": rows}
+
+
+# ---------------------------------------------------------------- cards and charts
+# Card keys (core/sales_status.py groups) in the order the dashboard shows them.
+CARD_GROUPS = ("submitted", "reported", "success", "waiting", "rejected", "failed", "not_submitted", "cancelled")
+TOP_CUSTOMERS = 8
+TOP_REASONS = 6
+# Reasons are read from the stored provider responses of the latest invoices
+# needing attention; this caps the long text read for a bad period.
+REASON_SAMPLE = 1000
+# Stages of invoices sent to the provider: the trend chart shows these only, so
+# the many invoices from before e-invoicing started do not flatten it.
+SENT_STAGES = (ss.REPORTED, ss.WAITING, ss.REJECTED, ss.FAILED, ss.QUEUED)
+
+
+@frappe.whitelist()
+def get_filter_defaults():
+	"""Company the dashboard opens with: the user's default Company when it
+	sends e-invoices, else the only Company that does, else all Companies."""
+	frappe.has_permission("Sales Invoice", "read", throw=True)
+	enabled = frappe.get_all("Company", filters={"custom_einvoice_enabled": 1}, pluck="name") if frappe.get_meta(
+		"Company"
+	).has_field("custom_einvoice_enabled") else []
+	default = frappe.defaults.get_user_default("Company")
+	if default and default in enabled:
+		company = default
+	elif len(enabled) == 1:
+		company = enabled[0]
+	else:
+		company = ""
+	return {"company": company}
+
+
+def _einvoice_enabled(company):
+	if not frappe.get_meta("Company").has_field("custom_einvoice_enabled"):
+		return False
+	return bool(cint(frappe.get_cached_value("Company", company, "custom_einvoice_enabled")))
+
+
+def _bucket(posting_date, granularity):
+	d = getdate(posting_date)
+	if granularity == "day":
+		return d
+	if granularity == "week":
+		return add_days(d, -d.weekday())
+	return d.replace(day=1)
+
+
+def _granularity(from_date, to_date, first, last):
+	start = getdate(from_date) if from_date else first
+	end = getdate(to_date) if to_date else last
+	if not start or not end:
+		return "month", start, end
+	days = (end - start).days + 1
+	if days <= 31:
+		return "day", start, end
+	if days <= 120:
+		return "week", start, end
+	return "month", start, end
+
+
+def _buckets(start, end, granularity):
+	"""Every bucket between start and end, so quiet days still show as zero."""
+	if not start or not end:
+		return []
+	out, current, last = [], _bucket(start, granularity), _bucket(end, granularity)
+	while current <= last and len(out) < 400:
+		out.append(current)
+		if granularity == "day":
+			current = add_days(current, 1)
+		elif granularity == "week":
+			current = add_days(current, 7)
+		else:
+			current = add_months(current, 1)
+	return out
+
+
+def _bucket_label(d, granularity):
+	if granularity == "month":
+		return d.strftime("%b %Y")
+	return formatdate(d, "dd MMM")
+
+
+def einvoice_start_date():
+	"""E-Invoice Starting Date from E-Invoice Settings, or None."""
+	if not frappe.get_meta("E-Invoice Settings").has_field("einvoice_start_date"):
+		return None
+	# Raw value: an empty Date can read back as 0001-01-01 through get_single_value.
+	row = frappe.db.sql(
+		"select value from `tabSingles` where doctype = %s and field = %s",
+		("E-Invoice Settings", "einvoice_start_date"),
+	)
+	value = row[0][0] if row else None
+	return getdate(value) if value else None
+
+
+def not_submitted_window(from_date, to_date, all_dates):
+	"""Dates the Not Submitted card counts: every date when all_dates is set,
+	else the chosen range starting no earlier than the E-Invoice Starting Date,
+	so invoices from before e-invoicing started are left out. "empty" is set
+	when the starting date is after the range."""
+	start = einvoice_start_date()
+	if all_dates:
+		return {"from": None, "to": None, "start_date": start, "all": True, "empty": False}
+	window_from = getdate(from_date) if from_date else None
+	window_to = getdate(to_date) if to_date else None
+	if start and (not window_from or start > window_from):
+		window_from = start
+	empty = bool(window_from and window_to and window_from > window_to)
+	return {"from": window_from, "to": window_to, "start_date": start, "all": False, "empty": empty}
+
+
+def _not_submitted(company, window):
+	"""Count and amount of submitted invoices with no e-invoice in the window."""
+	result = {"count": 0, "amount": 0.0}
+	if window["empty"]:
+		return result
+	filters = [["docstatus", "=", 1]]
+	if company:
+		filters.append(["company", "=", company])
+	if window["from"]:
+		filters.append(["posting_date", ">=", window["from"]])
+	if window["to"]:
+		filters.append(["posting_date", "<=", window["to"]])
+	for r in frappe.get_list(
+		"Sales Invoice",
+		filters=filters,
+		fields=["custom_einvoice_status", "custom_reporting_status", "count(name) as count", "sum(base_grand_total) as amount"],
+		group_by="custom_einvoice_status, custom_reporting_status",
+		limit_page_length=0,
+	):
+		if ss.stage_of(1, r.custom_einvoice_status, r.custom_reporting_status) == ss.NOT_SUBMITTED:
+			result["count"] += cint(r.count)
+			result["amount"] += flt(r.amount)
+	return result
+
+
+@frappe.whitelist()
+def get_dashboard_data(company=None, from_date=None, to_date=None, all_not_submitted=0):
+	"""Card counts, the stage trend, stage split by document type, reporting
+	status and the customers with the most invoices needing attention, for one
+	Company (or all) and date range. Stages and groups come from
+	core/sales_status.py, the same rules the E-Invoice Sales Register uses."""
+	frappe.has_permission("Sales Invoice", "read", throw=True)
+
+	filters = []
+	if company:
+		filters.append(["company", "=", company])
+	if from_date:
+		filters.append(["posting_date", ">=", getdate(from_date)])
+	if to_date:
+		filters.append(["posting_date", "<=", getdate(to_date)])
+
+	rows = frappe.get_list(
+		"Sales Invoice",
+		filters=filters,
+		fields=[
+			"posting_date",
+			"docstatus",
+			"is_return",
+			"custom_einvoice_status",
+			"custom_reporting_status",
+			"custom_einvoice_send_attempts",
+			"count(name) as count",
+			"sum(base_grand_total) as amount",
+		],
+		group_by="posting_date, docstatus, is_return, custom_einvoice_status, custom_reporting_status, custom_einvoice_send_attempts",
+		order_by="posting_date asc",
+		limit_page_length=0,
+	)
+
+	cards = {key: {"count": 0, "amount": 0.0} for key in CARD_GROUPS if key != "not_submitted"}
+	stages = {stage: 0 for stage in ss.STAGES}
+	by_type = {"invoice": {s: 0 for s in ss.SUBMITTED_STAGES}, "credit_note": {s: 0 for s in ss.SUBMITTED_STAGES}}
+	trend_rows = []
+	attention = 0
+	first = last = None
+	for r in rows:
+		count = cint(r.count)
+		stage = ss.stage_of(r.docstatus, r.custom_einvoice_status, r.custom_reporting_status)
+		stages[stage] += count
+		for key in cards:
+			if ss.in_group(key, stage, r.custom_einvoice_status, r.custom_einvoice_send_attempts):
+				cards[key]["count"] += count
+				cards[key]["amount"] += flt(r.amount)
+		if ss.needs_attention(stage, r.custom_einvoice_send_attempts):
+			attention += count
+		if stage in ss.SUBMITTED_STAGES:
+			by_type["credit_note" if cint(r.is_return) else "invoice"][stage] += count
+		if stage in SENT_STAGES:
+			trend_rows.append((r.posting_date, stage, count))
+			first = first or getdate(r.posting_date)
+			last = getdate(r.posting_date)
+
+	granularity, start, end = _granularity(from_date, to_date, first, last)
+	buckets = _buckets(start, end, granularity)
+	index = {b: i for i, b in enumerate(buckets)}
+	trend = {stage: [0] * len(buckets) for stage in SENT_STAGES}
+	for posting_date, stage, count in trend_rows:
+		i = index.get(_bucket(posting_date, granularity))
+		if i is not None:
+			trend[stage][i] += count
+
+	# Not Submitted follows the E-Invoice Starting Date (or every date when
+	# all_not_submitted is ticked); the stage split uses the same number.
+	window = not_submitted_window(from_date, to_date, cint(all_not_submitted))
+	cards["not_submitted"] = _not_submitted(company, window)
+	stages[ss.NOT_SUBMITTED] = cards["not_submitted"]["count"]
+	sent = sum(stages[s] for s in (ss.REPORTED, ss.WAITING, ss.REJECTED, ss.FAILED))
+	return {
+		"company": company or "",
+		# None for All Companies; else whether the Company sends e-invoices.
+		"einvoice_enabled": _einvoice_enabled(company) if company else None,
+		"currency": frappe.get_cached_value("Company", company, "default_currency") if company else None,
+		"cards": cards,
+		"not_submitted": {
+			"from": str(window["from"]) if window["from"] else "",
+			"to": str(window["to"]) if window["to"] else "",
+			"start_date": str(window["start_date"]) if window["start_date"] else "",
+			"all": window["all"],
+			"empty": window["empty"],
+		},
+		"stages": stages,
+		"by_type": by_type,
+		"attention": attention,
+		"sent": sent,
+		"reported_rate": flt(stages[ss.REPORTED] * 100.0 / sent, 1) if sent else None,
+		"trend": {
+			"granularity": granularity,
+			"labels": [_bucket_label(b, granularity) for b in buckets],
+			"from": [str(b) for b in buckets],
+			"series": trend,
+		},
+		"customers": _attention_customers(filters),
+		"reasons": _attention_reasons(filters),
+	}
+
+
+def _attention_customers(filters):
+	"""Customers with the most invoices that need attention (rejected, failed,
+	queued, or tried and not accepted)."""
+	rows = frappe.get_list(
+		"Sales Invoice",
+		filters=filters + [["docstatus", "=", 1]],
+		or_filters=ss.ATTENTION_OR_FILTERS,
+		fields=[
+			"customer",
+			"customer_name",
+			"custom_einvoice_status",
+			"custom_reporting_status",
+			"custom_einvoice_send_attempts",
+			"count(name) as count",
+		],
+		group_by="customer, customer_name, custom_einvoice_status, custom_reporting_status, custom_einvoice_send_attempts",
+		limit_page_length=0,
+	)
+	totals = {}
+	for r in rows:
+		stage = ss.stage_of(1, r.custom_einvoice_status, r.custom_reporting_status)
+		if not ss.needs_attention(stage, r.custom_einvoice_send_attempts):
+			continue
+		entry = totals.setdefault(r.customer, {"customer": r.customer, "customer_name": r.customer_name, "count": 0})
+		entry["count"] += cint(r.count)
+	return sorted(totals.values(), key=lambda e: (-e["count"], e["customer"] or ""))[:TOP_CUSTOMERS]
+
+
+def _attention_reasons(filters):
+	"""Most common reasons among the latest invoices needing attention: each
+	with a short label, a one-line hint, how many invoices share it, and the
+	IDs to fix (customers when the fix is on the customer record, else the
+	invoices) for the reason drawer."""
+	rows = frappe.get_list(
+		"Sales Invoice",
+		filters=filters + [["docstatus", "=", 1]],
+		or_filters=ss.ATTENTION_OR_FILTERS,
+		fields=[
+			"name",
+			"posting_date",
+			"customer",
+			"customer_name",
+			"custom_einvoice_status",
+			"custom_reporting_status",
+			"custom_einvoice_send_attempts",
+			"custom_submit_response",
+			"custom_document_status_response",
+		],
+		order_by="posting_date desc, name desc",
+		limit_page_length=REASON_SAMPLE,
+	)
+	totals, read = {}, 0
+	for r in rows:
+		stage = ss.stage_of(1, r.custom_einvoice_status, r.custom_reporting_status)
+		if not ss.needs_attention(stage, r.custom_einvoice_send_attempts):
+			continue
+		read += 1
+		reason = ss.attention_reason(
+			stage, r.custom_einvoice_status, r.custom_submit_response, r.custom_document_status_response
+		)
+		info = ss.reason_info(reason)
+		entry = totals.setdefault(
+			info["label"],
+			{
+				"reason": info["label"],
+				"hint": info["hint"],
+				"subject": info["subject"],
+				"detail": reason,
+				"count": 0,
+				"invoices": [],
+				"customers": {},
+			},
+		)
+		entry["count"] += 1
+		entry["invoices"].append(
+			{"id": r.name, "customer": r.customer, "customer_name": r.customer_name, "posting_date": r.posting_date}
+		)
+		cust = entry["customers"].setdefault(
+			r.customer, {"id": r.customer, "name": r.customer_name, "count": 0}
+		)
+		cust["count"] += 1
+	top = sorted(totals.values(), key=lambda e: (-e["count"], e["reason"]))[:TOP_REASONS]
+	for entry in top:
+		customers = sorted(entry.pop("customers").values(), key=lambda c: (-c["count"], c["name"] or ""))
+		invoices = entry.pop("invoices")
+		entry["items"] = customers if entry["subject"] == ss.CUSTOMER else invoices
+	return {"rows": top, "sampled": len(rows) >= REASON_SAMPLE, "invoices": read}

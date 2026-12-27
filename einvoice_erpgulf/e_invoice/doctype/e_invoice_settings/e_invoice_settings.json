@@ -5,6 +5,8 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
+  "start_section",
+  "einvoice_start_date",
   "failure_email_section",
   "send_failure_email",
   "failure_email_sender_name",
@@ -20,6 +22,18 @@
   "last_sender_result"
  ],
  "fields": [
+  {
+   "fieldname": "start_section",
+   "fieldtype": "Section Break",
+   "label": "E-Invoicing Start"
+  },
+  {
+   "fieldname": "einvoice_start_date",
+   "fieldtype": "Date",
+   "label": "E-Invoice Starting Date",
+   "description": "The day e-invoicing started (19-12-2026 for Newcom). The E-Invoice Dashboard counts Not Submitted invoices from this date, so older invoices are left out. Empty: all dates.",
+   "default": "2026-12-19"
+  },
   {
    "fieldname": "failure_email_section",
    "fieldtype": "Section Break",
@@ -101,7 +115,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-21 20:10:00.000000",
+ "modified": "2026-12-27 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "E-Invoice",
  "name": "E-Invoice Settings",

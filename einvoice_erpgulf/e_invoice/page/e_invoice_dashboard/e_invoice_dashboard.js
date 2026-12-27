@@ -1,19 +1,44 @@
-// E-Invoice Dashboard (Sales Invoices only): duration filter, status groups,
-// reporting chart, and a searchable, filterable, sortable Sales Invoice list.
+// E-Invoice Dashboard (Sales Invoices only): Company and duration filters, status
+// cards that open the E-Invoice Sales Register, charts, and a searchable,
+// filterable, sortable Sales Invoice list.
 
 const EINV_DASH_METHOD = "einvoice_erpgulf.e_invoice.page.e_invoice_dashboard.e_invoice_dashboard";
+const EINV_DASH_REPORT = "E-Invoice Sales Register";
 
-// Each group: one status and its Sales Invoice count (same filters as before).
-// report_status is the matching option of the report's Status filter.
+// Card key (a status group of core/sales_status.py, also the report's Status
+// filter value), title, note and accent colour. Counts come from the server.
 const EINV_DASH_GROUPS = [
-	{ title: "Reported", report_status: "reported", note: "Accepted by the FTA", field: "custom_reporting_status", value: "reported", color: "--green-600" },
-	{ title: "Success From ASP", report_status: "Success", note: "Accepted by the provider", field: "custom_einvoice_status", value: "Success", color: "--blue-600" },
-	{ title: "Failed", report_status: "failed", note: "Failed on the network", field: "custom_reporting_status", value: "failed", color: "--red-600" },
-	{ title: "Not Submitted", report_status: "Not Submitted", note: "No e-invoice yet", field: "custom_einvoice_status", value: "Not Submitted", color: "--orange-600" },
-	{ title: "Cancelled", report_status: "Cancelled", note: "Cancelled documents", field: "docstatus", value: 2, color: "--gray-600" },
+	{ key: "submitted", section: "pipeline", title: "All Submitted", note: "Submitted Sales Invoices", color: "#5B6B7F" },
+	{ key: "success", section: "pipeline", title: "Success From ASP", note: "Accepted by the provider", color: "#2F7BEA" },
+	{ key: "reported", section: "pipeline", title: "Reported", note: "Accepted by the FTA", color: "#30A66D" },
+	{ key: "waiting", section: "pipeline", title: "Waiting for FTA", note: "Accepted, FTA not reported yet", color: "#D6A21E" },
+	{ key: "rejected", section: "exceptions", title: "Rejected", note: "Rejected by the provider or FTA", color: "#E24C4C" },
+	{ key: "failed", section: "exceptions", title: "Failed", note: "Failed on the network", color: "#E35F99" },
+	{ key: "not_submitted", section: "exceptions", title: "Not Submitted", note: "No e-invoice yet", color: "#F0883E" },
+	{ key: "cancelled", section: "exceptions", title: "Cancelled", note: "Cancelled documents", color: "#8D99A6" },
+];
+const EINV_DASH_SECTIONS = [
+	["pipeline", "E-invoice pipeline"],
+	["exceptions", "Exceptions and other documents"],
 ];
 
-const EINV_DASH_REPORT = "E-Invoice Sales Status Report";
+// Stage colours shared by every chart (hex, as the chart library needs).
+const EINV_STAGE_COLORS = {
+	Reported: "#30A66D",
+	"Waiting for FTA": "#E2B93B",
+	Rejected: "#E24C4C",
+	Failed: "#E35F99",
+	Queued: "#7C6FE0",
+	"Not Submitted": "#F0883E",
+	Cancelled: "#8D99A6",
+	Draft: "#C0C6CC",
+};
+const EINV_SENT_STAGES = ["Reported", "Waiting for FTA", "Rejected", "Failed", "Queued"];
+const EINV_SUBMITTED_STAGES = [...EINV_SENT_STAGES, "Not Submitted"];
+const EINV_STAGE_GROUP = {
+	Reported: "reported", "Waiting for FTA": "waiting", Rejected: "rejected", Failed: "failed",
+	Queued: "queued", "Not Submitted": "not_submitted", Cancelled: "cancelled", Draft: "draft",
+};
 
 const EINV_EINVOICE_PILL = { Success: "green", Rejected: "red", "Not Submitted": "orange", Queued: "purple" };
 const EINV_REPORTING_PILL = { reported: ["green", "Reported"], pending: ["yellow", "Waiting for FTA"], rejected: ["red", "Rejected"], failed: ["red", "Failed"] };
@@ -53,6 +78,40 @@ function einv_dash_duration_range(key) {
 	}
 }
 
+// Saved filters: kept per user in this browser, so a page refresh opens the
+// dashboard with the same Company, Duration, dates, tick box and list filters.
+function einv_dash_store_key() {
+	return `einv-dash-filters:${frappe.session.user}`;
+}
+
+function einv_dash_store_read() {
+	try {
+		return JSON.parse(localStorage.getItem(einv_dash_store_key()) || "{}") || {};
+	} catch (e) {
+		return {};
+	}
+}
+
+function einv_dash_store_write(patch) {
+	try {
+		localStorage.setItem(einv_dash_store_key(), JSON.stringify(Object.assign(einv_dash_store_read(), patch)));
+	} catch (e) {
+		// Storage blocked or full: the filters simply are not remembered.
+	}
+}
+
+// Link to the E-Invoice Sales Register with the dashboard's filters; blank
+// values are passed on purpose so the report does not fall back to its defaults.
+function einv_dash_report_url(dash, extra = {}) {
+	const params = new URLSearchParams(Object.assign({
+		company: dash.company || "",
+		from_date: dash.range.from || "",
+		to_date: dash.range.to || "",
+		status: "submitted",
+	}, extra));
+	return `/app/query-report/${encodeURIComponent(EINV_DASH_REPORT)}?${params.toString()}`;
+}
+
 frappe.pages["e-invoice-dashboard"].on_page_load = function (wrapper) {
 	const page = frappe.ui.make_app_page({
 		parent: wrapper,
@@ -63,32 +122,83 @@ frappe.pages["e-invoice-dashboard"].on_page_load = function (wrapper) {
 
 	const $body = $(`
 		<div class="einv-dash">
+			<div class="einv-dash__top">
+				<div class="einv-dash__scope"></div>
+				<a class="einv-alert" hidden></a>
+			</div>
 			<section class="einv-dash__groups" aria-label="${__("E-invoice status counts")}"></section>
-			<section class="einv-panel einv-dash__chart-panel">
-				<div class="einv-panel__head">
-					<div>
-						<div class="einv-panel__title">${__("Reporting Status")}</div>
-						<div class="einv-panel__sub einv-dash__period"></div>
+			<div class="einv-dash__charts">
+				<section class="einv-panel einv-chart einv-chart--trend" data-chart="trend">
+					<div class="einv-panel__head">
+						<div>
+							<div class="einv-panel__title">${__("E-Invoices Sent Over Time")}</div>
+							<div class="einv-panel__sub einv-chart__sub"></div>
+						</div>
 					</div>
-				</div>
-				<div class="einv-dash__chart"></div>
-			</section>
+					<div class="einv-chart__body"></div>
+				</section>
+				<section class="einv-panel einv-chart" data-chart="reporting">
+					<div class="einv-panel__head">
+						<div>
+							<div class="einv-panel__title">${__("Reporting Status")}</div>
+							<div class="einv-panel__sub">${__("E-invoices sent to the provider, by FTA result")}</div>
+						</div>
+					</div>
+					<div class="einv-rate"></div>
+					<div class="einv-chart__body"></div>
+				</section>
+				<section class="einv-panel einv-chart einv-chart--half" data-chart="stages">
+					<div class="einv-panel__head">
+						<div>
+							<div class="einv-panel__title">${__("Submitted Invoices by Stage")}</div>
+							<div class="einv-panel__sub">${__("Every submitted Sales Invoice in the period")}</div>
+						</div>
+					</div>
+					<div class="einv-chart__body"></div>
+				</section>
+				<section class="einv-panel einv-chart einv-chart--half" data-chart="by_type">
+					<div class="einv-panel__head">
+						<div>
+							<div class="einv-panel__title">${__("Invoices and Credit Notes Sent")}</div>
+							<div class="einv-panel__sub">${__("Sent e-invoices split by document type")}</div>
+						</div>
+					</div>
+					<div class="einv-chart__body"></div>
+				</section>
+				<section class="einv-panel einv-chart einv-chart--half" data-chart="customers">
+					<div class="einv-panel__head">
+						<div>
+							<div class="einv-panel__title">${__("Top Failing Customers")}</div>
+							<div class="einv-panel__sub">${__("Most invoices rejected, failed or not accepted")}</div>
+						</div>
+					</div>
+					<div class="einv-chart__body"></div>
+				</section>
+				<section class="einv-panel einv-chart einv-chart--half" data-chart="reasons">
+					<div class="einv-panel__head">
+						<div>
+							<div class="einv-panel__title">${__("Top Failure Reasons")}</div>
+							<div class="einv-panel__sub einv-reasons__sub">${__("Why invoices were rejected, failed or not accepted")}</div>
+						</div>
+					</div>
+					<div class="einv-chart__body"></div>
+				</section>
+			</div>
 			<section class="einv-panel einv-dash__list"></section>
 		</div>`).appendTo(page.body);
 
-	const dash = { range: { from: "", to: "" } };
+	const dash = { page, company: "", range: { from: "", to: "" }, all_not_submitted: 0, request_no: 0, charts: {} };
 	const refresh = () => {
-		$body.find(".einv-dash__period").text(einv_dash_period_label(dash.range));
-		einv_dash_render_groups($body, dash.range);
-		einv_dash_render_chart($body, dash.range);
+		einv_dash_render_scope($body, dash);
+		einv_dash_load($body, dash);
 		if (dash.list) {
 			dash.list.state.page = 1;
 			dash.list.load();
 		}
 	};
 
-	// Duration filter in the page's filter bar: drives the cards, chart and list,
-	// and is passed on to the status reports opened from the cards.
+	// Filter bar: Company and Duration drive the cards, charts and list, and are
+	// passed on to the report opened from a card.
 	const fields = {};
 	// From / To Date are hidden for "All Time"; any other choice shows the dates in use.
 	const toggle_dates = (key) => {
@@ -96,7 +206,9 @@ frappe.pages["e-invoice-dashboard"].on_page_load = function (wrapper) {
 		fields.to_date.$wrapper.toggle(key !== "all");
 	};
 	const apply_preset = (key) => {
+		if (dash.restoring) return;
 		toggle_dates(key);
+		einv_dash_store_write({ duration: key, range: key === "custom" ? dash.range : null });
 		if (key === "custom") return;
 		const [from, to] = einv_dash_duration_range(key);
 		// Set the range first: the date fields' own change events then match it and are ignored.
@@ -106,12 +218,29 @@ frappe.pages["e-invoice-dashboard"].on_page_load = function (wrapper) {
 		refresh();
 	};
 	const on_date_change = () => {
+		if (dash.restoring) return;
 		const range = { from: fields.from_date.get_value() || "", to: fields.to_date.get_value() || "" };
 		if (range.from === dash.range.from && range.to === dash.range.to) return;
 		dash.range = range;
+		einv_dash_store_write({ duration: "custom", range });
 		if (fields.duration.get_value() !== "custom") fields.duration.set_value("custom");
 		refresh();
 	};
+	fields.company = page.add_field({
+		fieldtype: "Link",
+		fieldname: "einv_company",
+		label: __("Company"),
+		options: "Company",
+		placeholder: __("All Companies"),
+		change: () => {
+			if (dash.restoring) return;
+			const company = fields.company.get_value() || "";
+			if (company === dash.company) return;
+			dash.company = company;
+			einv_dash_store_write({ company });
+			refresh();
+		},
+	});
 	fields.duration = page.add_field({
 		fieldtype: "Select",
 		fieldname: "einv_duration",
@@ -122,95 +251,494 @@ frappe.pages["e-invoice-dashboard"].on_page_load = function (wrapper) {
 	});
 	fields.from_date = page.add_field({ fieldtype: "Date", fieldname: "einv_from_date", label: __("From Date"), change: on_date_change });
 	fields.to_date = page.add_field({ fieldtype: "Date", fieldname: "einv_to_date", label: __("To Date"), change: on_date_change });
+	// Not Submitted counts from the E-Invoice Starting Date (E-Invoice Settings);
+	// ticked, it counts every date, whatever the Duration.
+	fields.all_not_submitted = page.add_field({
+		fieldtype: "Check",
+		fieldname: "einv_all_not_submitted",
+		label: __("All Not Submitted"),
+		description: __("Show Not Submitted invoices of every date"),
+		change: () => {
+			if (dash.restoring) return;
+			const value = cint(fields.all_not_submitted.get_value());
+			if (value === dash.all_not_submitted) return;
+			dash.all_not_submitted = value;
+			einv_dash_store_write({ all_not_submitted: value });
+			einv_dash_load($body, dash);
+		},
+	});
+	fields.all_not_submitted.$wrapper.attr("title", __("Ticked: the Not Submitted card shows invoices of every date. Not ticked: it starts from the E-Invoice Starting Date in E-Invoice Settings."));
 
 	toggle_dates("all");
 	page.set_secondary_action(__("Refresh"), refresh, "refresh");
+	page.add_action_icon("solid-info", () => einv_dash_show_help(), "einv-dash__help", __("What this dashboard shows"));
 
-	dash.list = new EInvoiceSalesList($body.find(".einv-dash__list"), () => dash.range);
-	$body.find(".einv-dash__period").text(einv_dash_period_label(dash.range));
-	einv_dash_render_groups($body, dash.range);
-	einv_dash_render_chart($body, dash.range);
+	// Customer rows open the report for that customer's invoices needing attention.
+	$body.on("click", ".einv-cust-bar", (e) => {
+		const customer = $(e.currentTarget).attr("data-customer");
+		window.location.href = einv_dash_report_url(dash, { status: "needs_attention", customer });
+	});
+
+	// Company: from the route (?company=...), else the saved choice (empty means
+	// All Companies), else the server's default. Duration, dates, tick box and
+	// list filters come back from the saved choice too; a preset such as This
+	// Month is worked out again for today.
+	const route_company = frappe.route_options && frappe.route_options.company;
+	if (frappe.route_options) frappe.route_options = null;
+	const saved = einv_dash_store_read();
+	const start = async (company) => {
+		dash.restoring = true;
+		dash.company = company || "";
+		const duration = EINV_DASH_DURATIONS.some(([key]) => key === saved.duration) ? saved.duration : "all";
+		if (duration === "custom") {
+			dash.range = { from: (saved.range || {}).from || "", to: (saved.range || {}).to || "" };
+		} else {
+			const [from, to] = einv_dash_duration_range(duration);
+			dash.range = { from, to };
+		}
+		dash.all_not_submitted = cint(saved.all_not_submitted) ? 1 : 0;
+		try {
+			await fields.company.set_value(dash.company);
+			await fields.duration.set_value(duration);
+			await fields.from_date.set_value(dash.range.from);
+			await fields.to_date.set_value(dash.range.to);
+			await fields.all_not_submitted.set_value(dash.all_not_submitted);
+		} finally {
+			dash.restoring = false;
+		}
+		toggle_dates(duration);
+		dash.list = new EInvoiceSalesList(
+			$body.find(".einv-dash__list"),
+			() => ({ company: dash.company, ...dash.range }),
+			saved.list || {},
+			(list) => einv_dash_store_write({ list })
+		);
+		einv_dash_render_scope($body, dash);
+		einv_dash_load($body, dash);
+	};
+	if (route_company !== undefined && route_company !== null) {
+		start(route_company);
+	} else if (Object.prototype.hasOwnProperty.call(saved, "company")) {
+		start(saved.company);
+	} else {
+		frappe.xcall(`${EINV_DASH_METHOD}.get_filter_defaults`)
+			.then((defaults) => start((defaults || {}).company))
+			.catch(() => start(""));
+	}
 };
 
-function einv_dash_period_label(range) {
+function einv_dash_period_text(range) {
 	const fmt = (d) => frappe.datetime.str_to_user(d);
-	if (range.from && range.to) return __("Reported and failed Sales Invoices, {0} to {1}", [fmt(range.from), fmt(range.to)]);
-	if (range.from) return __("Reported and failed Sales Invoices, from {0}", [fmt(range.from)]);
-	if (range.to) return __("Reported and failed Sales Invoices, up to {0}", [fmt(range.to)]);
-	return __("Reported and failed Sales Invoices, all time");
+	if (range.from && range.to) return __("{0} to {1}", [fmt(range.from), fmt(range.to)]);
+	if (range.from) return __("from {0}", [fmt(range.from)]);
+	if (range.to) return __("up to {0}", [fmt(range.to)]);
+	return __("all time");
 }
 
-function einv_dash_date_filters(range) {
-	if (range.from && range.to) return [["posting_date", "between", [range.from, range.to]]];
-	if (range.from) return [["posting_date", ">=", range.from]];
-	if (range.to) return [["posting_date", "<=", range.to]];
-	return [];
+function einv_dash_render_scope($body, dash) {
+	const company = dash.company ? frappe.utils.escape_html(dash.company) : __("All Companies");
+	$body.find(".einv-dash__scope").html(
+		`<span class="einv-scope__company">${company}</span>
+		<span class="einv-scope__sep" aria-hidden="true">&middot;</span>
+		<span class="einv-scope__period">${__("Sales Invoices")}, ${einv_dash_period_text(dash.range)}</span>`
+	);
 }
 
-function einv_dash_count(doctype, filters) {
-	return frappe.xcall("frappe.client.get_count", { doctype, filters }).then((count) => count || 0);
+// ---------------------------------------------------------------- data
+function einv_dash_load($body, dash) {
+	const request_no = ++dash.request_no;
+	// Stop the old charts' resize listeners before their containers are replaced.
+	einv_dash_destroy_charts(dash);
+	$body.find(".einv-dash__groups").html(einv_dash_sections_html(() => `<div class="einv-group is-placeholder"><div class="einv-skel einv-skel--sm"></div><div class="einv-skel einv-skel--lg"></div><div class="einv-skel einv-skel--bar"></div></div>`));
+	$body.find(".einv-alert").prop("hidden", true);
+	$body.find(".einv-chart__body").html(`<div class="einv-empty">${__("Loading...")}</div>`);
+	$body.find(".einv-rate").empty();
+	frappe
+		.xcall(`${EINV_DASH_METHOD}.get_dashboard_data`, {
+			company: dash.company || null,
+			from_date: dash.range.from || null,
+			to_date: dash.range.to || null,
+			all_not_submitted: dash.all_not_submitted,
+		})
+		.then((data) => {
+			if (request_no !== dash.request_no) return; // an older request finished late
+			einv_dash_set_indicator(dash, data);
+			einv_dash_render_groups($body, dash, data);
+			einv_dash_render_charts($body, dash, data);
+		})
+		.catch(() => {
+			if (request_no !== dash.request_no) return;
+			$body.find(".einv-dash__groups").html(
+				`<div class="einv-empty einv-empty--wide">${__("Could not load the dashboard. Refresh the page and try again.")}</div>`
+			);
+			$body.find(".einv-chart__body").html(`<div class="einv-empty">${__("Not available")}</div>`);
+		});
 }
 
-// ---------------------------------------------------------------- status groups
-function einv_dash_render_groups($body, range) {
-	const $groups = $body.find(".einv-dash__groups").empty();
-	const dates = einv_dash_date_filters(range);
-	EINV_DASH_GROUPS.forEach((group) => {
-		const params = new URLSearchParams({ status: group.report_status, dt_from: range.from || "", dt_to: range.to || "" });
-		const url = `/app/query-report/${encodeURIComponent(EINV_DASH_REPORT)}?${params.toString()}`;
-		const $group = $(`
-			<a class="einv-group" href="${url}" style="--einv-accent: var(${group.color});"
-				title="${__("Open {0}", [__(EINV_DASH_REPORT)])}">
+// Page indicator: green when the selected Company sends e-invoices, red when
+// it does not, none for All Companies.
+function einv_dash_set_indicator(dash, data) {
+	const page = dash.page;
+	if (!page) return;
+	if (data.einvoice_enabled === null || data.einvoice_enabled === undefined) {
+		page.clear_indicator();
+	} else if (data.einvoice_enabled) {
+		page.set_indicator(__("E-Invoicing Enabled"), "green");
+	} else {
+		page.set_indicator(__("E-Invoicing Not Enabled"), "red");
+	}
+}
+
+// ---------------------------------------------------------------- status cards
+function einv_dash_sections_html(card_html) {
+	return EINV_DASH_SECTIONS.map(([key, label]) => `
+		<div class="einv-section">
+			<div class="einv-section__label">${__(label)}</div>
+			<div class="einv-section__grid">${EINV_DASH_GROUPS.filter((g) => g.section === key).map(card_html).join("")}</div>
+		</div>`).join("");
+}
+
+function einv_dash_render_groups($body, dash, data) {
+	const cards = data.cards || {};
+	const submitted = (cards.submitted || {}).count || 0;
+	const all_docs = submitted + ((cards.cancelled || {}).count || 0);
+	const pct = (part, whole) => (whole ? (part * 100) / whole : 0);
+	const pct_text = (value) => (value > 0 && value < 0.1 ? "<0.1" : format_number(value, null, 1));
+
+	$body.find(".einv-dash__groups").html(einv_dash_sections_html((group) => {
+		const card = cards[group.key] || { count: 0, amount: 0 };
+		// Share bar: for All Submitted, the share sent to the provider; for
+		// Cancelled, its share of all documents; otherwise its share of submitted.
+		let share, share_text;
+		if (group.key === "submitted") {
+			share = pct(data.sent || 0, submitted);
+			share_text = __("{0}% sent to the provider", [pct_text(share)]);
+		} else if (group.key === "not_submitted") {
+			const ns = data.not_submitted || {};
+			share = pct(card.count, submitted);
+			share_text = ns.all
+				? __("All dates")
+				: ns.from
+				? __("From {0}", [frappe.datetime.str_to_user(ns.from)])
+				: __("{0}% of submitted", [pct_text(share)]);
+		} else if (group.key === "cancelled") {
+			share = pct(card.count, all_docs);
+			share_text = __("{0}% of all documents", [pct_text(share)]);
+		} else {
+			share = pct(card.count, submitted);
+			share_text = __("{0}% of submitted", [pct_text(share)]);
+		}
+		const amount = data.currency
+			? `<div class="einv-group__amount">${format_currency(card.amount, data.currency, 0)}</div>`
+			: "";
+		let href = einv_dash_report_url(dash, { status: group.key });
+		if (group.key === "not_submitted") {
+			// The report gets the card's own dates (starting date or every date).
+			const ns = data.not_submitted || {};
+			href = ns.empty ? "" : einv_dash_report_url(dash, { status: group.key, from_date: ns.from || "", to_date: ns.to || "" });
+		}
+		if (!href) {
+			return `
+			<div class="einv-group" style="--einv-accent: ${group.color};" data-group="${group.key}"
+				title="${__("The E-Invoice Starting Date is after this period")}">
 				<div class="einv-group__head">
-					<span class="einv-group__dot"></span>
+					<span class="einv-group__chip" aria-hidden="true"></span>
 					<span class="einv-group__title">${__(group.title)}</span>
 				</div>
-				<div class="einv-group__value is-loading">&nbsp;</div>
-				<div class="einv-group__foot">
-					<span class="einv-group__note">${__(group.note)}</span>
-					<span class="einv-group__link">${__("View")} &rarr;</span>
+				<div class="einv-group__value is-zero">0</div>
+				${amount}
+				<div class="einv-group__share">
+					<span class="einv-group__track"><span class="einv-group__fill" style="width: 0%"></span></span>
+					<span class="einv-group__share-text">${__("Before the E-Invoice Starting Date")}</span>
 				</div>
-			</a>`).appendTo($groups);
-		einv_dash_count("Sales Invoice", [[group.field, "=", group.value], ...dates]).then((count) => {
-			$group.find(".einv-group__value")
-				.removeClass("is-loading")
-				.toggleClass("is-zero", !count)
-				.text(format_number(count, null, 0));
-		});
+				<div class="einv-group__note">${__(group.note)}</div>
+			</div>`;
+		}
+		return `
+			<a class="einv-group" href="${href}"
+				style="--einv-accent: ${group.color};" data-group="${group.key}"
+				title="${__("Open {0}", [__(EINV_DASH_REPORT)])}">
+				<div class="einv-group__head">
+					<span class="einv-group__chip" aria-hidden="true"></span>
+					<span class="einv-group__title">${__(group.title)}</span>
+					<span class="einv-group__arrow" aria-hidden="true">&#8599;</span>
+				</div>
+				<div class="einv-group__value ${card.count ? "" : "is-zero"}">${format_number(card.count, null, 0)}</div>
+				${amount}
+				<div class="einv-group__share">
+					<span class="einv-group__track"><span class="einv-group__fill" style="width: ${Math.min(100, share)}%"></span></span>
+					<span class="einv-group__share-text">${share_text}</span>
+				</div>
+				<div class="einv-group__note">${__(group.note)}</div>
+			</a>`;
+	}));
+
+	const attention = data.attention || 0;
+	const $alert = $body.find(".einv-alert");
+	if (attention) {
+		$alert
+			.attr("href", einv_dash_report_url(dash, { status: "needs_attention" }))
+			.html(`<span class="einv-alert__dot" aria-hidden="true"></span>
+				<span>${attention === 1 ? __("1 invoice needs attention") : __("{0} invoices need attention", [format_number(attention, null, 0)])}</span>
+				<span class="einv-alert__cta">${__("Review")} &rarr;</span>`)
+			.prop("hidden", false);
+	} else {
+		$alert.prop("hidden", true);
+	}
+}
+
+// ---------------------------------------------------------------- charts
+function einv_dash_destroy_charts(dash) {
+	Object.keys(dash.charts).forEach((key) => {
+		const chart = dash.charts[key];
+		if (chart && chart.destroy) chart.destroy();
+		delete dash.charts[key];
 	});
 }
 
-// ---------------------------------------------------------------- chart
-function einv_dash_render_chart($body, range) {
-	const $chart = $body.find(".einv-dash__chart");
-	const dates = einv_dash_date_filters(range);
-	const count = (status) => einv_dash_count("Sales Invoice", [["custom_reporting_status", "=", status], ...dates]);
-	Promise.all([count("reported"), count("failed")]).then(([reported, failed]) => {
-		$chart.empty();
-		new frappe.Chart($chart[0], {
+function einv_dash_chart(dash, key, $el, options) {
+	if (dash.charts[key] && dash.charts[key].destroy) dash.charts[key].destroy();
+	$el.empty();
+	dash.charts[key] = new frappe.Chart($el[0], options);
+}
+
+function einv_dash_empty($el, text) {
+	$el.html(`<div class="einv-empty">${text}</div>`);
+}
+
+function einv_dash_render_charts($body, dash, data) {
+	const $chart = (key) => $body.find(`[data-chart="${key}"] .einv-chart__body`);
+	const stages = data.stages || {};
+	const sum = (list) => list.reduce((a, b) => a + (b || 0), 0);
+	const no_sent = __("No e-invoices were sent to the provider in this period.");
+
+	// 1. Sent over time: stacked bars per day, week or month.
+	const trend = data.trend || { labels: [], series: {} };
+	const unit = { day: __("per day"), week: __("per week (weeks start Monday)"), month: __("per month") }[trend.granularity] || "";
+	$body.find('[data-chart="trend"] .einv-chart__sub').text(__("Sent e-invoices by stage, {0}", [unit]));
+	const trend_stages = EINV_SENT_STAGES.filter((s) => sum((trend.series || {})[s] || []));
+	if (!trend.labels.length || !trend_stages.length) {
+		einv_dash_empty($chart("trend"), no_sent);
+	} else {
+		einv_dash_chart(dash, "trend", $chart("trend"), {
 			data: {
-				labels: [__("Reported"), __("Failed")],
-				datasets: [{ name: __("Sales Invoice"), values: [reported, failed] }],
+				labels: trend.labels,
+				datasets: trend_stages.map((s) => ({ name: __(s), values: trend.series[s] })),
 			},
 			type: "bar",
-			height: 240,
-			colors: ["#2490EF"],
-			barOptions: { spaceRatio: 0.6 },
+			height: 260,
+			colors: trend_stages.map((s) => EINV_STAGE_COLORS[s]),
+			barOptions: { stacked: 1, spaceRatio: 0.4 },
+			axisOptions: { xAxisMode: "tick", yAxisMode: "span", xIsSeries: 1 },
+			tooltipOptions: { formatTooltipY: (v) => format_number(v, null, 0) },
+		});
+	}
+
+	// 2. Reporting status of sent e-invoices: reported rate, segmented bar, legend.
+	if (data.reported_rate === null || data.reported_rate === undefined) {
+		$body.find(".einv-rate").empty();
+		einv_dash_empty($chart("reporting"), no_sent);
+	} else {
+		$body.find(".einv-rate").html(
+			`<span class="einv-rate__value">${format_number(data.reported_rate, null, 1)}%</span>
+			<span class="einv-rate__label">${__("reported to the FTA, of {0} sent", [format_number(data.sent, null, 0)])}</span>`
+		);
+		$chart("reporting").html(einv_dash_split_html(["Reported", "Waiting for FTA", "Rejected", "Failed"], stages, __("Reporting status split")));
+	}
+
+	// 3. Every submitted invoice by stage: segmented bar and legend.
+	if (!EINV_SUBMITTED_STAGES.some((s) => stages[s])) {
+		einv_dash_empty($chart("stages"), __("No submitted Sales Invoices in this period."));
+	} else {
+		$chart("stages").html(einv_dash_split_html(EINV_SUBMITTED_STAGES, stages, __("Submitted invoices by stage")));
+	}
+
+	// 4. Invoices and credit notes sent, by stage.
+	const by_type = data.by_type || { invoice: {}, credit_note: {} };
+	const type_stages = EINV_SENT_STAGES.filter((s) => (by_type.invoice[s] || 0) + (by_type.credit_note[s] || 0));
+	if (!type_stages.length) {
+		einv_dash_empty($chart("by_type"), no_sent);
+	} else {
+		einv_dash_chart(dash, "by_type", $chart("by_type"), {
+			data: {
+				labels: type_stages.map((s) => __(s)),
+				datasets: [
+					{ name: __("Invoice"), values: type_stages.map((s) => by_type.invoice[s] || 0) },
+					{ name: __("Credit Note"), values: type_stages.map((s) => by_type.credit_note[s] || 0) },
+				],
+			},
+			type: "bar",
+			height: 260,
+			colors: ["#2490EF", "#9C6ADE"],
+			barOptions: { spaceRatio: 0.5 },
 			axisOptions: { xAxisMode: "tick", yAxisMode: "span" },
 		});
+	}
+
+	// 6. Most common reasons among invoices needing attention.
+	const reasons = (data.reasons || {}).rows || [];
+	$body.find(".einv-reasons__sub").text(
+		(data.reasons || {}).sampled
+			? __("Why invoices were rejected, failed or not accepted (latest 1,000)")
+			: __("Why invoices were rejected, failed or not accepted")
+	);
+	if (!reasons.length) {
+		einv_dash_empty($chart("reasons"), __("Nothing needs attention in this period."));
+	} else {
+		const esc = frappe.utils.escape_html;
+		$chart("reasons").html(
+			`<ul class="einv-reason-list">${reasons
+				.map(
+					(r, i) => `<li class="einv-reason">
+						<span class="einv-reason__count">${format_number(r.count, null, 0)}</span>
+						<span class="einv-reason__body">
+							<span class="einv-reason__text">${esc(r.reason)}</span>
+							${r.hint ? `<span class="einv-reason__hint">${esc(r.hint)}</span>` : ""}
+						</span>
+						<button type="button" class="btn btn-default btn-xs einv-ids-btn einv-reason__ids" data-idx="${i}" aria-haspopup="dialog">${esc(einv_dash_ids_label(r))}${frappe.utils.icon("right", "xs")}</button>
+					</li>`
+				)
+				.join("")}</ul>
+			<a class="einv-reason__all" href="${einv_dash_report_url(dash, { status: "needs_attention" })}">${__("See all in the report")} &rarr;</a>`
+		);
+		$chart("reasons").off("click.ids").on("click.ids", ".einv-reason__ids", function () {
+			const r = reasons[+this.dataset.idx];
+			einv_open_reason_drawer({
+				title: r.reason,
+				hint: r.hint,
+				detail: r.detail,
+				subject: r.subject,
+				items: r.items || [],
+				customer_action: (customer) => ({ href: einv_dash_report_url(dash, { status: "needs_attention", customer }) }),
+				footer: { label: __("See these in the report"), href: einv_dash_report_url(dash, { status: "needs_attention" }) },
+			});
+		});
+	}
+
+	// 5. Customers with the most invoices needing attention (bar list).
+	const customers = data.customers || [];
+	if (!customers.length) {
+		einv_dash_empty($chart("customers"), __("Nothing needs attention in this period."));
+	} else {
+		const max = Math.max(...customers.map((c) => c.count));
+		const esc = frappe.utils.escape_html;
+		$chart("customers").html(
+			`<ul class="einv-cust-list">${customers
+				.map(
+					(c) => `<li>
+						<button type="button" class="einv-cust-bar" data-customer="${esc(c.customer || "")}"
+							title="${__("Open the invoices of {0} that need attention", [esc(c.customer_name || c.customer)])}">
+							<span class="einv-cust-bar__name">${esc(c.customer_name || c.customer)}</span>
+							<span class="einv-cust-bar__count">${format_number(c.count, null, 0)}</span>
+							<span class="einv-cust-bar__track"><span class="einv-cust-bar__fill" style="width: ${Math.max(4, (c.count * 100) / max)}%"></span></span>
+						</button>
+					</li>`
+				)
+				.join("")}</ul>`
+		);
+	}
+}
+
+// Segmented bar plus a legend with count and share, for a set of stages.
+function einv_dash_split_html(stage_list, stages, label) {
+	const parts = stage_list.map((s) => ({ stage: s, count: stages[s] || 0 }));
+	const total = parts.reduce((a, p) => a + p.count, 0) || 1;
+	const share = (count) => (count * 100) / total;
+	const pct = (count) => {
+		const value = share(count);
+		return value > 0 && value < 0.1 ? "<0.1%" : `${format_number(value, null, 1)}%`;
+	};
+	return `
+		<div class="einv-seg" role="img" aria-label="${label}">
+			${parts.filter((p) => p.count).map((p) => `<span class="einv-seg__part" style="width: ${share(p.count)}%; background: ${EINV_STAGE_COLORS[p.stage]};" title="${__(p.stage)}: ${format_number(p.count, null, 0)}"></span>`).join("")}
+		</div>
+		<ul class="einv-legend">
+			${parts.map((p) => `
+				<li class="${p.count ? "" : "is-zero"}">
+					<span class="einv-legend__dot" style="background: ${EINV_STAGE_COLORS[p.stage]};"></span>
+					<span class="einv-legend__label">${__(p.stage)}</span>
+					<span class="einv-legend__count">${format_number(p.count, null, 0)}</span>
+					<span class="einv-legend__pct">${pct(p.count)}</span>
+				</li>`).join("")}
+		</ul>`;
+}
+
+// ---------------------------------------------------------------- help ("i" button)
+// Short, plain help for Finance users: one line per card, chart and the list.
+const EINV_HELP_CARDS = {
+	submitted: "All submitted invoices and credit notes.",
+	success: "Accepted by the provider.",
+	reported: "Accepted by the FTA. Nothing to do.",
+	waiting: "Accepted by the provider. FTA reply pending.",
+	rejected: "Refused by the provider or the FTA. Check the reason and send again.",
+	failed: "Delivery failed. Check the reason and send again.",
+	not_submitted: "No e-invoice yet. Counted from the E-Invoice Starting Date in E-Invoice Settings. Tick All Not Submitted to see every date.",
+	cancelled: "Cancelled invoices. These are not sent.",
+};
+
+function einv_dash_show_help() {
+	const row = (term, text) => `<div class="einv-help__item"><div class="einv-help__term">${term}</div><div class="einv-help__text">${text}</div></div>`;
+	const dialog = new frappe.ui.Dialog({
+		title: __("About this dashboard"),
+		fields: [{ fieldtype: "HTML", fieldname: "help" }],
 	});
+	dialog.fields_dict.help.$wrapper.html(`
+		<div class="einv-help">
+			<p class="einv-help__intro">${__("Everything follows the Company and Duration filters at the top. Amounts show only when one Company is selected. The label next to the title is green when that Company sends e-invoices and red when it does not.")}</p>
+			<h5>${__("Cards")}</h5>
+			${EINV_DASH_GROUPS.map((g) => row(__(g.title), __(EINV_HELP_CARDS[g.key]))).join("")}
+			<p class="einv-help__tip">${__("Click a card to see those invoices in the E-Invoice Sales Register.")}</p>
+			<h5>${__("Charts")}</h5>
+			${row(__("E-Invoices Sent Over Time"), __("Invoices sent each day, week or month, by status."))}
+			${row(__("Reporting Status"), __("How many sent invoices the FTA accepted."))}
+			${row(__("Submitted Invoices by Stage"), __("Where all submitted invoices stand."))}
+			${row(__("Invoices and Credit Notes Sent"), __("Sent invoices split by document type."))}
+			${row(__("Top Failing Customers"), __("Customers with the most problem invoices. Click a name to see them."))}
+			${row(__("Top Failure Reasons"), __("The most common reasons, what to check, and how many invoices have each. The button lists the customers or invoices to fix."))}
+			<h5>${__("Sales Invoices")}</h5>
+			<p class="einv-help__intro">${__("Search, filter and sort invoices. Click a row to open it.")}</p>
+		</div>`);
+	dialog.show();
 }
 
 // ---------------------------------------------------------------- sales invoice list
 class EInvoiceSalesList {
-	constructor($panel, get_range) {
+	constructor($panel, get_range, saved = {}, on_save = null) {
 		this.$panel = $panel;
 		this.get_range = get_range;
+		this.on_save = on_save;
 		this.state = { sort_by: "posting_date", sort_order: "desc", page: 1, page_size: 20 };
 		this.request_no = 0;
 		this.silent = false;
 		this.make();
-		this.load();
+		this.restore(saved).then(() => this.load());
+	}
+
+	// Put back the saved search, filters, sort and rows per page.
+	async restore(saved) {
+		const values = saved.values || {};
+		if (EInvoiceSalesList.SORTS.includes(saved.sort_by)) this.state.sort_by = saved.sort_by;
+		if (["asc", "desc"].includes(saved.sort_order)) this.state.sort_order = saved.sort_order;
+		if ([20, 50, 100].includes(cint(saved.page_size))) this.state.page_size = cint(saved.page_size);
+		this.silent = true;
+		try {
+			for (const [key, control] of Object.entries(this.controls)) {
+				if (values[key] === undefined || values[key] === null) continue;
+				if (key === "search") control.$input.val(values[key]);
+				else await control.set_value(values[key]);
+			}
+		} finally {
+			this.silent = false;
+		}
+	}
+
+	save() {
+		if (!this.on_save) return;
+		const values = {};
+		Object.entries(this.controls).forEach(([key, control]) => {
+			values[key] = key === "search" ? control.$input.val() : control.get_value() || "";
+		});
+		this.on_save({ values, sort_by: this.state.sort_by, sort_order: this.state.sort_order, page_size: this.state.page_size });
 	}
 
 	make() {
@@ -220,7 +748,7 @@ class EInvoiceSalesList {
 					<div class="einv-panel__title">${__("Sales Invoices")}
 						<span class="einv-count-badge"></span>
 					</div>
-					<div class="einv-panel__sub">${__("Search by invoice, customer or e-invoice document ID. Dates follow the Duration filter above.")}</div>
+					<div class="einv-panel__sub">${__("Search by invoice, customer or e-invoice document ID. Company and dates follow the filters at the top.")}</div>
 				</div>
 			</div>
 			<div class="einv-filters"></div>
@@ -275,7 +803,6 @@ class EInvoiceSalesList {
 		};
 		this.controls = {
 			search: add({ fieldtype: "Data", fieldname: "search", placeholder: __("Search invoice, customer, document ID"), change: null }, "einv-filter--search"),
-			company: add({ fieldtype: "Link", fieldname: "company", options: "Company", placeholder: __("Company") }),
 			document_type: add({ fieldtype: "Select", fieldname: "document_type", options: [
 				{ value: "", label: __("All Document Types") },
 				{ value: "invoice", label: __("Invoice") },
@@ -363,10 +890,11 @@ class EInvoiceSalesList {
 			values[key] = key === "search" ? control.$input.val() : control.get_value();
 		});
 		const range = this.get_range();
-		return Object.assign(values, this.state, { from_date: range.from, to_date: range.to });
+		return Object.assign(values, this.state, { company: range.company || "", from_date: range.from, to_date: range.to });
 	}
 
 	load() {
+		this.save();
 		const request_no = ++this.request_no;
 		this.$panel.addClass("is-loading");
 		if (!this.$panel.find("tbody tr").length) {
@@ -450,80 +978,198 @@ class EInvoiceSalesList {
 	}
 }
 
-// ---------------------------------------------------------------- styles
-function einv_dash_add_styles() {
-	if (document.getElementById("einv-dash-styles")) return;
-	$(`<style id="einv-dash-styles">
-		.einv-dash { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding-block: 4px 40px; }
-		.einv-dash > * { min-width: 0; }
-		.einv-panel, .einv-group {
-			background: var(--card-bg, #fff); border: 1px solid var(--border-color);
-			border-radius: 12px; box-shadow: 0 1px 2px rgba(17, 24, 39, 0.04);
-		}
+EInvoiceSalesList.SORTS = ["name", "customer", "posting_date", "einvoice", "reporting", "grand_total"];
 
-		/* status groups */
-		.einv-dash__groups { display: grid; gap: 12px; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+// ---------------------------------------------------------------- styles
+// Uses the desk's own colour variables so the page follows the light and dark
+// themes; status accents are fixed hex values shared with the charts.
+function einv_dash_add_styles() {
+	$("#einv-dash-styles").remove(); // replace a copy left by an earlier version
+	$(`<style id="einv-dash-styles">
+		.einv-dash {
+			--einv-radius: 14px;
+			--einv-surface: var(--card-bg, #fff);
+			--einv-line: var(--border-color, #e7e9ec);
+			--einv-soft: var(--subtle-fg, #f4f5f7);
+			--einv-ink: var(--heading-color, var(--text-color));
+			--einv-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 3px rgba(16, 24, 40, 0.03);
+			--einv-shadow-hover: 0 8px 24px -6px rgba(16, 24, 40, 0.12), 0 2px 6px rgba(16, 24, 40, 0.05);
+			display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; padding-block: 4px 48px;
+		}
+		.einv-dash > * { min-width: 0; }
+		#page-e-invoice-dashboard .page-form .frappe-control[data-fieldname="einv_company"] { flex: 0 0 280px; max-width: 100%; }
+
+		/* top: scope + attention */
+		.einv-dash__top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+		.einv-dash__scope { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; color: var(--text-muted); font-size: var(--text-md); }
+		.einv-scope__company { font-size: var(--text-lg); font-weight: 600; color: var(--einv-ink); letter-spacing: -0.01em; }
+		.einv-alert {
+			display: inline-flex; align-items: center; gap: 10px; padding: 7px 14px; border-radius: 999px;
+			font-size: var(--text-sm); font-weight: 500; text-decoration: none;
+			color: #B42318; background: rgba(226, 76, 76, 0.08); border: 1px solid rgba(226, 76, 76, 0.22);
+			transition: background .15s, border-color .15s;
+		}
+		.einv-alert:hover, .einv-alert:focus-visible { text-decoration: none; color: #B42318; background: rgba(226, 76, 76, 0.13); border-color: rgba(226, 76, 76, 0.4); }
+		.einv-alert__dot { width: 8px; height: 8px; border-radius: 50%; background: #E24C4C; box-shadow: 0 0 0 3px rgba(226, 76, 76, 0.18); }
+		.einv-alert__cta { font-weight: 600; }
+		[data-theme="dark"] .einv-alert, [data-theme="dark"] .einv-alert:hover { color: #FDA29B; }
+
+		/* status cards */
+		.einv-dash__groups { display: grid; gap: 20px; }
+		.einv-section { display: grid; gap: 10px; }
+		.einv-section__label {
+			font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted);
+		}
+		.einv-section__grid { display: grid; gap: 14px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 		.einv-group {
-			min-width: 0; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px;
-			border-top: 3px solid var(--einv-accent); color: inherit; text-decoration: none;
-			transition: border-color .15s, box-shadow .15s;
+			position: relative; min-width: 0; padding: 16px 18px 14px; display: flex; flex-direction: column; gap: 4px;
+			background: var(--einv-surface); border: 1px solid var(--einv-line); border-radius: var(--einv-radius);
+			box-shadow: var(--einv-shadow); color: inherit; text-decoration: none;
+			transition: box-shadow .18s ease, transform .18s ease, border-color .18s ease;
 		}
-		.einv-group:hover, .einv-group:focus-visible {
-			text-decoration: none; color: inherit; border-color: var(--einv-accent);
-			box-shadow: 0 4px 14px rgba(17, 24, 39, 0.08);
+		a.einv-group:hover, a.einv-group:focus-visible {
+			text-decoration: none; color: inherit; transform: translateY(-1px);
+			box-shadow: var(--einv-shadow-hover); border-color: color-mix(in srgb, var(--einv-accent) 35%, var(--einv-line));
 		}
-		.einv-group__head { display: flex; gap: 8px; align-items: center; min-width: 0; }
-		.einv-group__dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--einv-accent); }
-		.einv-group__title { font-weight: 600; color: var(--heading-color, var(--text-color)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		a.einv-group:focus-visible { outline: 2px solid var(--einv-accent); outline-offset: 2px; }
+		.einv-group__head { display: flex; gap: 10px; align-items: center; min-width: 0; margin-bottom: 6px; }
+		.einv-group__chip {
+			flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--einv-accent);
+			box-shadow: 0 0 0 4px color-mix(in srgb, var(--einv-accent) 16%, transparent);
+		}
+		.einv-group__title { font-size: var(--text-sm); font-weight: 600; color: var(--text-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.einv-group__arrow { margin-left: auto; font-size: 14px; color: var(--text-light, var(--text-muted)); opacity: 0; transition: opacity .15s, color .15s; }
+		a.einv-group:hover .einv-group__arrow, a.einv-group:focus-visible .einv-group__arrow { opacity: 1; color: var(--einv-accent); }
 		.einv-group__value {
-			font-size: 28px; font-weight: 700; line-height: 1.15; color: var(--einv-accent);
+			font-size: 30px; font-weight: 650; line-height: 1.1; letter-spacing: -0.02em; color: var(--einv-ink);
 			font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 		}
 		.einv-group__value.is-zero { color: var(--text-light, var(--text-muted)); }
-		.einv-group__value.is-loading { width: 64px; height: 32px; border-radius: 6px; background: var(--subtle-fg, #f3f3f3); }
-		.einv-group__foot { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; min-width: 0; }
-		.einv-group__note { font-size: var(--text-xs); color: var(--text-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-		.einv-group__link { flex: none; font-size: var(--text-xs); font-weight: 600; color: var(--text-muted); }
-		.einv-group:hover .einv-group__link, .einv-group:focus-visible .einv-group__link { color: var(--einv-accent); }
+		.einv-group__amount { font-size: var(--text-sm); color: var(--text-muted); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.einv-group__share { display: grid; gap: 5px; margin-top: 10px; }
+		.einv-group__track { height: 4px; border-radius: 2px; background: var(--einv-soft); overflow: hidden; }
+		.einv-group__fill { display: block; height: 100%; min-width: 0; border-radius: 2px; background: var(--einv-accent); }
+		.einv-group__share-text { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+		.einv-group__note {
+			margin-top: 8px; padding-top: 9px; border-top: 1px dashed var(--einv-line);
+			font-size: var(--text-xs); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+		}
+		.einv-group.is-placeholder { min-height: 150px; gap: 10px; }
+		.einv-skel { border-radius: 6px; background: var(--einv-soft); animation: einv-pulse 1.2s ease-in-out infinite; }
+		.einv-skel--sm { width: 45%; height: 12px; }
+		.einv-skel--lg { width: 35%; height: 30px; }
+		.einv-skel--bar { width: 100%; height: 4px; margin-top: auto; }
+		@keyframes einv-pulse { 50% { opacity: .5; } }
 
 		/* panels */
-		.einv-panel { padding: 16px 18px; }
-		.einv-panel__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
-		.einv-panel__title { font-size: var(--text-lg); font-weight: 600; color: var(--heading-color, var(--text-color)); display: flex; align-items: center; gap: 8px; }
-		.einv-panel__sub { font-size: var(--text-sm); color: var(--text-muted); margin-top: 2px; }
+		.einv-panel {
+			background: var(--einv-surface); border: 1px solid var(--einv-line); border-radius: var(--einv-radius);
+			box-shadow: var(--einv-shadow); padding: 18px 20px;
+		}
+		.einv-panel__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+		.einv-panel__title { font-size: var(--text-base, 14px); font-weight: 600; color: var(--einv-ink); display: flex; align-items: center; gap: 8px; letter-spacing: -0.005em; }
+		.einv-panel__sub { font-size: var(--text-xs); color: var(--text-muted); margin-top: 3px; }
 		.einv-count-badge {
-			font-size: var(--text-xs); font-weight: 600; padding: 2px 8px; border-radius: 999px;
-			background: var(--subtle-fg, #f3f3f3); color: var(--text-muted); font-variant-numeric: tabular-nums;
+			font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+			background: var(--einv-soft); color: var(--text-muted); font-variant-numeric: tabular-nums;
 		}
 		.einv-count-badge:empty { display: none; }
+
+		/* charts */
+		.einv-dash__charts { display: grid; gap: 20px; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+		.einv-dash__charts > .einv-chart { grid-column: span 2; min-width: 0; display: flex; flex-direction: column; }
+		.einv-dash__charts > .einv-chart--trend { grid-column: span 4; }
+		.einv-dash__charts > .einv-chart--half { grid-column: span 3; }
+		.einv-chart__body { min-height: 180px; flex: 1; }
+		.einv-chart__body .chart-container { margin: 0 -10px; }
+		.einv-chart__body .chart-legend text, .einv-chart__body .x.axis text, .einv-chart__body .y.axis text { fill: var(--text-muted); }
+		.einv-empty {
+			display: flex; align-items: center; justify-content: center; min-height: 180px; height: 100%; padding: 16px;
+			text-align: center; color: var(--text-muted); font-size: var(--text-sm);
+			border: 1px dashed var(--einv-line); border-radius: 10px; background: color-mix(in srgb, var(--einv-soft) 50%, transparent);
+		}
+		.einv-rate { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+		.einv-rate:empty { display: none; }
+		.einv-rate__value { font-size: 34px; font-weight: 650; line-height: 1; letter-spacing: -0.02em; color: #30A66D; font-variant-numeric: tabular-nums; }
+		.einv-rate__label { font-size: var(--text-sm); color: var(--text-muted); }
+		.einv-seg { display: flex; gap: 3px; height: 10px; border-radius: 5px; overflow: hidden; background: var(--einv-soft); margin-bottom: 16px; }
+		.einv-seg__part { display: block; height: 100%; min-width: 4px; }
+		.einv-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+		.einv-legend li {
+			display: grid; grid-template-columns: auto minmax(0, 1fr) auto 56px; gap: 10px; align-items: center;
+			padding: 8px 2px; border-top: 1px solid var(--einv-line); font-size: var(--text-sm);
+		}
+		.einv-legend li:first-child { border-top: 0; }
+		.einv-legend li.is-zero { color: var(--text-muted); }
+		.einv-legend__dot { width: 8px; height: 8px; border-radius: 2px; }
+		.einv-legend__count { font-weight: 600; font-variant-numeric: tabular-nums; }
+		.einv-legend__pct { text-align: right; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+		.einv-reason-list { list-style: none; margin: 0; padding: 0; display: grid; }
+		.einv-reason { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 9px 2px; border-top: 1px solid var(--einv-line); }
+		.einv-reason:first-child { border-top: 0; padding-top: 2px; }
+		.einv-reason__count {
+			display: inline-flex; justify-content: center; min-width: 32px; padding: 3px 6px; border-radius: 8px;
+			font-size: var(--text-sm); font-weight: 600; font-variant-numeric: tabular-nums;
+			color: #B42318; background: rgba(226, 76, 76, 0.1);
+		}
+		.einv-reason__body { display: grid; gap: 2px; min-width: 0; }
+		.einv-reason__text { font-size: var(--text-sm); font-weight: 500; line-height: 1.35; color: var(--text-color); }
+		.einv-reason__hint { font-size: var(--text-xs); line-height: 1.4; color: var(--text-muted); }
+		.einv-ids-btn { display: inline-flex; align-items: center; gap: 4px; padding-inline: 10px 6px; font-weight: 500; white-space: nowrap; }
+		.einv-ids-btn .icon { margin: 0; stroke: currentColor; }
+		.einv-reason__all { display: inline-block; margin-top: 10px; font-size: var(--text-sm); font-weight: 600; color: var(--text-muted); }
+		.einv-reason__all:hover { color: var(--text-color); text-decoration: none; }
+		[data-theme="dark"] .einv-reason__count { color: #FDA29B; }
+		.einv-cust-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+		.einv-cust-bar {
+			all: unset; box-sizing: border-box; width: 100%; cursor: pointer; padding: 8px 10px; border-radius: 10px;
+			display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: baseline;
+			transition: background .15s;
+		}
+		.einv-cust-bar:hover { background: var(--einv-soft); }
+		.einv-cust-bar:focus-visible { outline: 2px solid var(--primary, #2490EF); outline-offset: 0; }
+		.einv-cust-bar__name { font-size: var(--text-sm); color: var(--text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.einv-cust-bar__count { font-size: var(--text-sm); font-weight: 600; color: #D92D20; font-variant-numeric: tabular-nums; }
+		.einv-cust-bar__track { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--einv-soft); overflow: hidden; }
+		.einv-cust-bar__fill { display: block; height: 100%; border-radius: 2px; background: linear-gradient(90deg, #F97066, #D92D20); }
+
+		/* help dialog */
+		.einv-help h5 { margin: 20px 0 8px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted); }
+		.einv-help h5:first-of-type { margin-top: 14px; }
+		.einv-help__intro { color: var(--text-muted); margin-bottom: 8px; max-width: 72ch; }
+		.einv-help__item { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 12px; padding: 7px 0; border-top: 1px solid var(--border-color); font-size: var(--text-sm); }
+		.einv-help__tip { margin: 8px 0 0; font-size: var(--text-sm); color: var(--text-muted); }
+		.einv-help__term { font-weight: 600; color: var(--heading-color, var(--text-color)); }
+		.einv-help__text { color: var(--text-color); max-width: 72ch; }
 
 		/* filters */
 		.einv-filters { display: grid; gap: 8px; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 14px; }
 		.einv-filter--search { grid-column: span 2; }
-		.einv-filter--actions { display: flex; justify-content: flex-end; align-items: center; }
+		.einv-filter--actions { grid-column: -2 / -1; display: flex; justify-content: flex-end; align-items: center; }
 		.einv-filter .frappe-control, .einv-filter .form-group { margin-bottom: 0; }
 		.einv-filter--search input { padding-left: 30px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%238D99A6' stroke-width='2' viewBox='0 0 24 24'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: 10px center; }
 
 		/* table */
-		.einv-table-wrap { overflow-x: auto; border: 1px solid var(--border-color); border-radius: 10px; }
+		.einv-table-wrap { overflow-x: auto; border: 1px solid var(--einv-line); border-radius: 10px; }
 		.einv-dash__list.is-loading .einv-table { opacity: .55; transition: opacity .15s; }
 		.einv-table { width: 100%; border-collapse: collapse; font-size: var(--text-md); }
 		.einv-table th {
-			position: sticky; top: 0; z-index: 1; background: var(--subtle-accent, #f8f8f8);
-			border-bottom: 1px solid var(--border-color); padding: 0; text-align: left; white-space: nowrap;
+			position: sticky; top: 0; z-index: 1; background: var(--subtle-accent, #f8f9fa);
+			border-bottom: 1px solid var(--einv-line); padding: 0; text-align: left; white-space: nowrap;
 		}
 		.einv-sort {
-			all: unset; box-sizing: border-box; width: 100%; cursor: pointer; padding: 9px 12px;
-			font-size: var(--text-sm); font-weight: 600; color: var(--text-muted); display: inline-flex; gap: 6px; align-items: center;
+			all: unset; box-sizing: border-box; width: 100%; cursor: pointer; padding: 10px 12px;
+			font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);
+			display: inline-flex; gap: 6px; align-items: center;
 		}
 		.einv-sort:hover, .einv-sort.is-active { color: var(--text-color); }
 		.einv-sort:focus-visible { outline: 2px solid var(--primary, #2490EF); outline-offset: -2px; }
 		.einv-sort__icon { font-size: 11px; color: var(--primary, #2490EF); }
 		th.is-num .einv-sort { justify-content: flex-end; }
-		.einv-table td { padding: 9px 12px; border-bottom: 1px solid var(--border-color); vertical-align: middle; }
+		.einv-table td { padding: 10px 12px; border-bottom: 1px solid var(--einv-line); vertical-align: middle; }
 		.einv-table tbody tr:last-child td { border-bottom: 0; }
 		.einv-table tbody tr[data-name] { cursor: pointer; }
-		.einv-table tbody tr[data-name]:hover td { background: var(--subtle-fg, #f7f7f7); }
+		.einv-table tbody tr[data-name]:hover td { background: var(--einv-soft); }
 		.einv-table .is-num { text-align: right; font-variant-numeric: tabular-nums; }
 		.einv-nowrap { white-space: nowrap; }
 		.einv-inv { font-weight: 600; color: var(--text-color); }
@@ -533,31 +1179,212 @@ function einv_dash_add_styles() {
 			margin-left: 6px; font-size: 11px; padding: 1px 6px; border-radius: 4px; white-space: nowrap;
 			background: var(--bg-blue, #eef6ff); color: var(--text-on-blue, #1b6cc1);
 		}
-		.einv-tag--muted { background: var(--subtle-fg, #f3f3f3); color: var(--text-muted); }
-		.einv-state td { text-align: center; color: var(--text-muted); padding: 32px 12px; cursor: default; }
+		.einv-tag--muted { background: var(--einv-soft); color: var(--text-muted); }
+		.einv-state td { text-align: center; color: var(--text-muted); padding: 36px 12px; cursor: default; }
 
 		/* pager */
-		.einv-pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
+		.einv-pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
 		.einv-pager__info { font-size: var(--text-sm); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 		.einv-pager__controls { display: flex; gap: 6px; align-items: center; }
 		.einv-pager__size { width: auto; height: 26px; padding-block: 0; }
 
 		@media (max-width: 1199px) {
-			.einv-dash__groups { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-			.einv-filter--actions { justify-content: flex-start; }
+			.einv-section__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+			.einv-dash__charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+			.einv-dash__charts > .einv-chart, .einv-dash__charts > .einv-chart--half { grid-column: span 1; }
+			.einv-dash__charts > .einv-chart--trend { grid-column: 1 / -1; }
 		}
 		@media (max-width: 991px) {
 			.einv-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 		}
 		@media (max-width: 767px) {
-			.einv-dash__groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+			.einv-dash__charts { grid-template-columns: minmax(0, 1fr); }
+			.einv-help__item { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+			#page-e-invoice-dashboard .page-form .frappe-control[data-fieldname="einv_company"] { flex-basis: 100%; }
 		}
 		@media (max-width: 480px) {
-			.einv-dash__groups, .einv-filters { grid-template-columns: 1fr; }
-			.einv-filter--search { grid-column: auto; }
+			.einv-section__grid, .einv-filters { grid-template-columns: minmax(0, 1fr); }
+			.einv-filter--search, .einv-filter--actions { grid-column: auto; }
 		}
 		@media (prefers-reduced-motion: reduce) {
-			.einv-group, .einv-dash__list.is-loading .einv-table { transition: none; }
+			.einv-group, .einv-alert, .einv-cust-bar, .einv-dash__list.is-loading .einv-table { transition: none; }
+			a.einv-group:hover { transform: none; }
+			.einv-skel { animation: none; }
 		}
+	</style>`).appendTo(document.head);
+}
+
+function einv_dash_ids_label(r) {
+	const n = (r.items || []).length;
+	if (r.subject === "customer") return n === 1 ? __("1 customer") : __("{0} customers", [n]);
+	return n === 1 ? __("1 invoice") : __("{0} invoices", [n]);
+}
+
+// ---------------------------------------------------------------- reason drawer
+// Right-side drawer listing the IDs behind one failure reason: customers when
+// the fix is on the customer record, else the invoices. Shared by the E-Invoice
+// Dashboard and the E-Invoice Sales Register (each file carries a copy; the
+// first one loaded wins).
+//   opts: { title, hint, detail, subject: "customer" | "invoice", items,
+//           customer_action(id) -> { href } | { click }, footer: { label, href } }
+//   items: customers [{ id, name, count }] / invoices [{ id, customer_name, posting_date }]
+window.einv_open_reason_drawer =
+	window.einv_open_reason_drawer ||
+	function (opts) {
+		einv_reason_drawer_styles();
+		$(".einv-drawer-root").remove();
+		const esc = frappe.utils.escape_html;
+		const items = opts.items || [];
+		const is_customer = opts.subject === "customer";
+		const plural = (n, one, many) => (n === 1 ? __(one) : __(many, [format_number(n, null, 0)]));
+		const eyebrow = is_customer
+			? plural(items.length, "1 customer to fix", "{0} customers to fix")
+			: plural(items.length, "1 invoice to fix", "{0} invoices to fix");
+		const row_html = (item, i) => {
+			if (is_customer) {
+				const act = opts.customer_action ? opts.customer_action(item.id) : null;
+				const label = plural(item.count || 0, "1 invoice", "{0} invoices");
+				const action = !act
+					? `<span class="einv-drawer__meta">${label}</span>`
+					: act.href
+					? `<a class="einv-drawer__open" href="${act.href}">${label} &rarr;</a>`
+					: `<button type="button" class="einv-drawer__open" data-idx="${i}">${label} &rarr;</button>`;
+				return `<li class="einv-drawer__row" data-search="${esc(`${item.id} ${item.name || ""}`.toLowerCase())}">
+					<div class="einv-drawer__main">
+						<a class="einv-drawer__id" href="/app/customer/${encodeURIComponent(item.id)}">${esc(item.id)}</a>
+						<span class="einv-drawer__name">${esc(item.name || "")}</span>
+					</div>
+					${action}
+				</li>`;
+			}
+			const date = item.posting_date ? frappe.datetime.str_to_user(item.posting_date) : "";
+			return `<li class="einv-drawer__row" data-search="${esc(`${item.id} ${item.customer_name || ""} ${item.customer || ""}`.toLowerCase())}">
+				<div class="einv-drawer__main">
+					<a class="einv-drawer__id" href="/app/sales-invoice/${encodeURIComponent(item.id)}">${esc(item.id)}</a>
+					<span class="einv-drawer__name">${esc(item.customer_name || item.customer || "")}</span>
+				</div>
+				<span class="einv-drawer__meta">${esc(date)}</span>
+			</li>`;
+		};
+		const $root = $(`
+			<div class="einv-drawer-root">
+				<div class="einv-drawer__backdrop"></div>
+				<aside class="einv-drawer" role="dialog" aria-modal="true" aria-labelledby="einv-drawer-title">
+					<header class="einv-drawer__head">
+						<div class="einv-drawer__heading">
+							<div class="einv-drawer__eyebrow">${eyebrow}</div>
+							<h3 class="einv-drawer__title" id="einv-drawer-title">${esc(opts.title || "")}</h3>
+							${opts.hint ? `<p class="einv-drawer__hint">${esc(opts.hint)}</p>` : ""}
+						</div>
+						<button type="button" class="einv-drawer__close" aria-label="${__("Close")}">${frappe.utils.icon("close", "sm")}</button>
+					</header>
+					<div class="einv-drawer__tools">
+						${items.length > 6 ? `<input type="search" class="form-control einv-drawer__search" placeholder="${__("Search ID or name")}" aria-label="${__("Search ID or name")}">` : `<span></span>`}
+						<button type="button" class="btn btn-default btn-xs einv-drawer__copy">${is_customer ? __("Copy customer IDs") : __("Copy invoice IDs")}</button>
+					</div>
+					<ul class="einv-drawer__list">${items.map(row_html).join("")}</ul>
+					<div class="einv-drawer__nomatch hide">${__("No ID matches the search.")}</div>
+					${
+						opts.detail || opts.footer
+							? `<footer class="einv-drawer__foot">
+						${opts.detail ? `<details class="einv-drawer__detail"><summary>${__("Full message")}</summary><p>${esc(opts.detail)}</p></details>` : ""}
+						${opts.footer ? `<a class="einv-drawer__footlink" href="${opts.footer.href}">${esc(opts.footer.label)} &rarr;</a>` : ""}
+					</footer>`
+							: ""
+					}
+				</aside>
+			</div>`);
+		const opener = document.activeElement;
+		const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		const close = () => {
+			if (!$root.parent().length) return;
+			$(document).off("keydown.einvdrawer");
+			$root.removeClass("is-open");
+			setTimeout(() => $root.remove(), reduce ? 0 : 220);
+			if (opener && document.body.contains(opener)) opener.focus();
+		};
+		$root.on("click", ".einv-drawer__backdrop, .einv-drawer__close", close);
+		// Opening a link leaves the page, so the drawer goes with it.
+		$root.on("click", "a[href]", () => close());
+		$root.on("click", "button.einv-drawer__open", function () {
+			const act = opts.customer_action(items[+this.dataset.idx].id);
+			close();
+			act.click && act.click();
+		});
+		$root.on("click", ".einv-drawer__copy", () => {
+			frappe.utils.copy_to_clipboard(items.map((i) => i.id).join("\n"));
+		});
+		$root.on("input", ".einv-drawer__search", function () {
+			const q = this.value.trim().toLowerCase();
+			let shown = 0;
+			$root.find(".einv-drawer__row").each(function () {
+				const hit = !q || this.dataset.search.includes(q);
+				this.classList.toggle("hide", !hit);
+				shown += hit ? 1 : 0;
+			});
+			$root.find(".einv-drawer__nomatch").toggleClass("hide", shown > 0);
+		});
+		$(document).on("keydown.einvdrawer", (e) => {
+			if (e.key === "Escape") {
+				e.stopPropagation();
+				close();
+			}
+		});
+		if (frappe.router && frappe.router.once) frappe.router.once("change", close);
+		$root.appendTo(document.body);
+		$root[0].offsetWidth; // start the slide-in from the closed state
+		$root.addClass("is-open");
+		$root.find(".einv-drawer__close").trigger("focus");
+		return { close };
+	};
+
+function einv_reason_drawer_styles() {
+	$("#einv-drawer-styles").remove(); // replace a copy left by an earlier version
+	$(`<style id="einv-drawer-styles">
+		.einv-drawer-root { position: fixed; inset: 0; z-index: 1060; }
+		.einv-drawer__backdrop { position: absolute; inset: 0; background: rgba(15, 23, 42, 0.32); opacity: 0; transition: opacity 0.2s ease; }
+		.einv-drawer {
+			position: absolute; top: 0; right: 0; bottom: 0; width: min(440px, 100%);
+			display: flex; flex-direction: column; background: var(--card-bg, #fff); color: var(--text-color);
+			border-left: 1px solid var(--border-color); box-shadow: -12px 0 32px rgba(15, 23, 42, 0.16);
+			transform: translateX(100%); transition: transform 0.22s ease;
+		}
+		.einv-drawer-root.is-open .einv-drawer__backdrop { opacity: 1; }
+		.einv-drawer-root.is-open .einv-drawer { transform: none; }
+		.einv-drawer__head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; padding: 20px 20px 14px; border-bottom: 1px solid var(--border-color); }
+		.einv-drawer__heading { min-width: 0; }
+		.einv-drawer__eyebrow { font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); }
+		.einv-drawer__title { margin: 4px 0 0; font-size: var(--text-lg); font-weight: 600; line-height: 1.35; color: var(--heading-color, var(--text-color)); text-wrap: balance; }
+		.einv-drawer__hint { margin: 6px 0 0; font-size: var(--text-sm); line-height: 1.45; color: var(--text-muted); }
+		.einv-drawer__close {
+			flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px;
+			border: 0; border-radius: 8px; background: var(--control-bg, #f3f3f3); color: var(--text-color); cursor: pointer;
+		}
+		.einv-drawer__close:hover { background: var(--border-color); }
+		.einv-drawer__close:focus-visible, .einv-drawer__open:focus-visible { outline: 2px solid var(--primary, #2490ef); outline-offset: 2px; }
+		.einv-drawer__tools { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 12px 20px; }
+		.einv-drawer__search { flex: 1; min-width: 0; height: 28px; font-size: var(--text-sm); }
+		.einv-drawer__copy { flex: none; }
+		.einv-drawer__list { list-style: none; margin: 0; padding: 0 12px 12px; overflow-y: auto; flex: 1; }
+		.einv-drawer__row { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 9px 8px; border-top: 1px solid var(--border-color); }
+		.einv-drawer__row:first-child { border-top: 0; }
+		.einv-drawer__main { display: grid; min-width: 0; gap: 1px; }
+		.einv-drawer__id { font-size: var(--text-sm); font-weight: 600; color: var(--text-color); font-variant-numeric: tabular-nums; }
+		.einv-drawer__id:hover { text-decoration: underline; text-underline-offset: 2px; }
+		.einv-drawer__name { font-size: var(--text-xs); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.einv-drawer__meta { flex: none; font-size: var(--text-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+		.einv-drawer__open {
+			flex: none; border: 0; background: none; padding: 2px 0; cursor: pointer;
+			font-size: var(--text-xs); font-weight: 600; color: var(--text-muted); white-space: nowrap;
+		}
+		.einv-drawer__open:hover { color: var(--text-color); text-decoration: none; }
+		.einv-drawer__nomatch { padding: 8px 20px 16px; font-size: var(--text-sm); color: var(--text-muted); }
+		.einv-drawer__foot { display: grid; gap: 10px; padding: 14px 20px 18px; border-top: 1px solid var(--border-color); }
+		.einv-drawer__detail summary { cursor: pointer; font-size: var(--text-xs); font-weight: 600; color: var(--text-muted); }
+		.einv-drawer__detail p { margin: 6px 0 0; font-size: var(--text-xs); line-height: 1.5; color: var(--text-muted); }
+		.einv-drawer__footlink { font-size: var(--text-sm); font-weight: 600; color: var(--text-muted); }
+		.einv-drawer__footlink:hover { color: var(--text-color); text-decoration: none; }
+		[data-theme="dark"] .einv-drawer__backdrop { background: rgba(0, 0, 0, 0.5); }
+		@media (prefers-reduced-motion: reduce) { .einv-drawer, .einv-drawer__backdrop { transition: none; } }
 	</style>`).appendTo(document.head);
 }
