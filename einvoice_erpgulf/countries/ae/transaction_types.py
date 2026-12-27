@@ -101,6 +101,82 @@ def apply_customer_transaction_types(doc, method=None):
 		doc.append(TABLE_FIELD, {"transaction_type": name})
 
 
+FREE_TRADE_ZONE = "Free Trade Zone"
+# Set by the system on a Sales Invoice, never picked by hand (Finance sheet
+# "Transaction Types", Ashik, 25-26 Dec 2026). The other six stay manual.
+AUTO_TYPES = (FREE_TRADE_ZONE, EXPORTS)
+UAE = "United Arab Emirates"
+
+
+def _address_country(name):
+	return (frappe.db.get_value("Address", name, "country") or "") if name else ""
+
+
+def billing_outside_uae(doc):
+	"""The invoice's Billing Address (Customer Address) is outside the UAE."""
+	country = _address_country(doc.get("customer_address"))
+	return bool(country) and country != UAE
+
+
+def auto_transaction_types(doc):
+	"""(free_trade_zone, export) for a Sales Invoice:
+
+	- Free Trade Zone: issued from Jebel Ali (Place of Supply or an MFC
+	  warehouse, the same rule as the Commercial Invoice).
+	- Exports: Billing Address outside the UAE, and on a mainland invoice
+	  also every line zero rated. Finance zero-rates only when the customer
+	  promises export documents, so a foreign buyer billed with VAT is a
+	  normal sale. The Shipping Address is not used: the transporter can be
+	  a UAE company.
+	- A Credit Note against an invoice copies that invoice's two flags."""
+	if doc.get("is_return") and doc.get("return_against"):
+		code = frappe.db.get_value("Sales Invoice", doc.return_against, CODE_FIELD) or ""
+		return code[:1] == "1", code[7:8] == "1"
+
+	from einvoice_erpgulf.countries.ae.print_details import is_jebel_ali_invoice
+	from einvoice_erpgulf.countries.ae.vat_category import ZERO_RATED, line_vat_codes
+
+	free_zone = is_jebel_ali_invoice(doc)
+	export = billing_outside_uae(doc)
+	if export and not free_zone:
+		codes = line_vat_codes(doc)
+		export = bool(codes) and all(code == ZERO_RATED for code in codes)
+	return free_zone, export
+
+
+def set_auto_transaction_types(doc, method=None):
+	"""Sales Invoice validate (before the code is stored): Free Trade Zone
+	and Exports follow auto_transaction_types on every save of a draft; a
+	hand-picked or customer-default one is replaced. Only for a company with
+	e-invoicing on."""
+	if doc.docstatus != 0 or not doc.meta.has_field(TABLE_FIELD):
+		return
+	if not frappe.db.get_value("Company", doc.company, "custom_einvoice_enabled"):
+		return
+	free_zone, export = auto_transaction_types(doc)
+	wanted = {name for name, on in ((FREE_TRADE_ZONE, free_zone), (EXPORTS, export)) if on}
+	rows = doc.get(TABLE_FIELD) or []
+	for row in [r for r in rows if r.transaction_type in AUTO_TYPES and r.transaction_type not in wanted]:
+		doc.remove(row)
+	present = {r.transaction_type for r in doc.get(TABLE_FIELD) or []}
+	for name in (FREE_TRADE_ZONE, EXPORTS):
+		if name in wanted and name not in present:
+			doc.append(TABLE_FIELD, {"transaction_type": name})
+
+
+def export_delivery_address(doc):
+	"""Address sent as the delivery location of an export: the Shipping
+	Address when it is outside the UAE, else the Billing Address (the goods
+	can be handed to a UAE transporter; Marmin needs a delivery country
+	other than the UAE). Default chosen 27 Dec 2026, awaiting Finance."""
+	shipping = doc.get("shipping_address_name")
+	if shipping and _address_country(shipping) not in ("", UAE):
+		return shipping
+	if billing_outside_uae(doc):
+		return doc.customer_address
+	return shipping
+
+
 def set_transaction_type_code(doc, method=None):
 	"""Sales Invoice validate: store the code the e-invoice will carry, so the
 	form shows it (the form also updates it live while types are picked)."""
@@ -117,8 +193,10 @@ def _is_trn(value):
 	return len(value) == 15 and value.isdigit() and value.startswith("1") and value.endswith("03")
 
 
-def _address_problems(name, label, need_outside_uae):
-	"""What the delivery address lacks for Marmin's delivery location."""
+def _address_problems(name, label, need_outside_uae, what=None):
+	"""What the delivery address lacks for Marmin's delivery location. what
+	names the address (Shipping Address unless told otherwise)."""
+	what = what or frappe._("Shipping Address")
 	if not name:
 		return [frappe._("select a Shipping Address on the invoice ({0})").format(label)]
 	a = frappe.db.get_value("Address", name, ["address_line1", "city", "country", "state", "emirate", "custom_governorate"], as_dict=True) or {}
@@ -131,9 +209,9 @@ def _address_problems(name, label, need_outside_uae):
 		missing.append("State/Province/Area")
 	problems = []
 	if missing:
-		problems.append(frappe._("fill {0} on Shipping Address {1} ({2})").format(", ".join(missing), link, label))
+		problems.append(frappe._("fill {0} on {1} {2} ({3})").format(", ".join(missing), what, link, label))
 	if need_outside_uae and in_uae:
-		problems.append(frappe._("Shipping Address {0} is in the UAE; an export needs the delivery address outside the UAE ({1})").format(link, label))
+		problems.append(frappe._("{0} {1} is in the UAE; an export needs the delivery address outside the UAE ({2})").format(what, link, label))
 	return problems
 
 
@@ -206,6 +284,8 @@ def transaction_type_problems(doc):
 		problems += [frappe._("Supply Through E-commerce: {0}").format(p) for p in _address_problems(doc.get("shipping_address_name"), frappe._("delivery location"), False)]
 
 	if flags[7] == "1":  # Exports
-		problems += [frappe._("Exports: {0}").format(p) for p in _address_problems(doc.get("shipping_address_name"), frappe._("delivery location"), True)]
+		address = export_delivery_address(doc)
+		what = frappe._("Shipping Address") if address == doc.get("shipping_address_name") else frappe._("Billing Address")
+		problems += [frappe._("Exports: {0}").format(p) for p in _address_problems(address, frappe._("delivery location"), True, what)]
 
 	return flags, problems

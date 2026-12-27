@@ -5,7 +5,9 @@ sale (00000000) keeps exactly the payload it had before:
 - 1 Free Trade Zone: buyer_customer_party.id = Customer FZ Beneficiary ID
 - 4 Summary Invoice: invoice_period from the invoice's From Date / To Date
 - 6 Agent Billing: seller_supplier_party.id = Principal TRN
-- 7 E-commerce, 8 Exports: delivery (Shipping Address + delivery date)
+- 7 E-commerce, 8 Exports: delivery (Shipping Address + delivery date); an
+  export whose Shipping Address is in the UAE (a UAE transporter) sends the
+  Billing Address instead (transaction_types.export_delivery_address)
 
 Any other invoice or credit note with a Shipping Address also carries it as
 delivery (user, 01 Dec 2026, Option A: Marmin's PDF otherwise prints the
@@ -45,8 +47,8 @@ def delivery_date(doc):
 	return str(max(dates) if dates else getdate(doc.posting_date))
 
 
-def delivery(doc):
-	name = doc.get("shipping_address_name")
+def delivery(doc, name=None):
+	name = name or doc.get("shipping_address_name")
 	if not name:
 		frappe.throw(_("Select a Shipping Address on {0}: Marmin needs the delivery location for this Transaction Type.").format(doc.name))
 	address = frappe.get_doc("Address", name)
@@ -97,7 +99,11 @@ def optional_delivery(doc):
 def add_transaction_details(payload, doc):
 	flags = payload.get("profile_execution_id") or "00000000"
 	# Delivery: required for E-commerce / Exports, else the Shipping Address when complete.
-	if flags[6] == "1" or flags[7] == "1":
+	if flags[7] == "1":
+		from einvoice_erpgulf.countries.ae.transaction_types import export_delivery_address
+
+		payload["delivery"] = delivery(doc, export_delivery_address(doc))
+	elif flags[6] == "1":
 		payload["delivery"] = delivery(doc)
 	else:
 		shipping = optional_delivery(doc)

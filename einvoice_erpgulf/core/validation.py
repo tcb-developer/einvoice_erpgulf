@@ -371,9 +371,10 @@ def document_customer_problems(doc):
         return None, []
     from einvoice_erpgulf.countries.ae.transaction_types import customer_is_export, is_export
 
-    # Export: the Sales Invoice has Transaction Type Exports, or (Quotation /
+    # Export: the Sales Invoice has Transaction Type Exports (set by the
+    # system, transaction_types.set_auto_transaction_types), or (Quotation /
     # Sales Order, which carry no Transaction Types) the Customer has it.
-    export = customer_is_export(customer) or (doc.doctype == "Sales Invoice" and is_export(doc))
+    export = is_export(doc) if doc.doctype == "Sales Invoice" else customer_is_export(customer)
     commercial = False
     if not export:
         try:

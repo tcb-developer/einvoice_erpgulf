@@ -7,6 +7,9 @@
     const TABLE = "custom_einvoice_transaction_types";
     const CODE = "custom_einvoice_transaction_type_code";
     const OLD = "custom_invoice_transaction_type_code";
+    // Set by the server on save (Jebel Ali rule; foreign Billing Address and
+    // zero rated), never picked by hand: see set_auto_transaction_types.
+    const AUTO = ["Free Trade Zone", "Exports"];
     let positions = null;
 
     const load_positions = async () => {
@@ -97,12 +100,17 @@
             { customer: frm.doc.customer }
         );
         frm.clear_table(TABLE);
-        (names || []).forEach((name) => frm.add_child(TABLE, { transaction_type: name }));
+        (names || [])
+            .filter((name) => !AUTO.includes(name))
+            .forEach((name) => frm.add_child(TABLE, { transaction_type: name }));
         frm.refresh_field(TABLE);
         await show_code(frm);
     };
 
     frappe.ui.form.on("Sales Invoice", {
+        setup: (frm) => {
+            frm.set_query(TABLE, () => ({ filters: { name: ["not in", AUTO] } }));
+        },
         refresh: async (frm) => {
             await customer_types(frm, false);
             await show_code(frm);

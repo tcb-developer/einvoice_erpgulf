@@ -175,6 +175,8 @@ doc_events = {
             "einvoice_erpgulf.countries.ae.providers.marmin.credit_note_reference.fill_srr_invoice_no",
         ],
         "validate": [
+            # Free Trade Zone and Exports are set by the system, then the code is stored.
+            "einvoice_erpgulf.countries.ae.transaction_types.set_auto_transaction_types",
             "einvoice_erpgulf.countries.ae.transaction_types.set_transaction_type_code",
             # VAT Category = the lines' category, or "Mixed" (read-only summary).
             "einvoice_erpgulf.countries.ae.vat_category.set_invoice_vat_category",
