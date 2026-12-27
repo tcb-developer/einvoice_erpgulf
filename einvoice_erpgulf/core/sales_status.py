@@ -7,8 +7,9 @@ are sets of stages, plus "Success From ASP" (accepted by the provider, whatever
 the FTA said later) and "Needs Attention" (a problem someone has to act on).
 """
 
+import frappe
 from frappe import _
-from frappe.utils import cint
+from frappe.utils import cint, getdate
 
 REPORTED = "Reported"
 WAITING = "Waiting for FTA"
@@ -119,7 +120,7 @@ def group_query_filters(group):
 	"""Database filters that narrow a status group before stage_of() decides,
 	so the report and dashboard do not read every invoice of the period.
 	Returns (filters, or_filters); both are supersets of the group."""
-	sent_reporting = ["reported", "rejected", "failed"]
+	sent_reporting = SENT_REPORTING_STATUSES
 	if group == "reported":
 		return [["custom_reporting_status", "=", "reported"]], None
 	if group in ("success", "waiting"):
@@ -141,6 +142,46 @@ def group_query_filters(group):
 	if group == "needs_attention":
 		return [], ATTENTION_OR_FILTERS
 	return [], None
+
+
+# E-Invoice Starting Date rule (dashboard and the reports it opens): invoices
+# dated on or after the starting date, plus older invoices that went to
+# e-invoicing anyway (accepted, rejected, queued, any reporting result, or at
+# least one send attempt), so an old invoice sent today is still counted.
+SENT_EINVOICE_STATUSES = ["Success", "Rejected", "Queued"]
+SENT_REPORTING_STATUSES = ["reported", "rejected", "failed"]
+SENT_OR_FILTERS = [
+	["custom_einvoice_status", "in", SENT_EINVOICE_STATUSES],
+	["custom_reporting_status", "in", SENT_REPORTING_STATUSES],
+	["custom_einvoice_send_attempts", ">", 0],
+]
+# Every invoice in these groups went to e-invoicing, so the rule keeps them all.
+SENT_GROUPS = {"reported", "success", "waiting", "rejected", "failed", "queued", "needs_attention"}
+
+
+def einvoice_start_date():
+	"""E-Invoice Starting Date from E-Invoice Settings, or None."""
+	if not frappe.get_meta("E-Invoice Settings").has_field("einvoice_start_date"):
+		return None
+	# Raw value: an empty Date can read back as 0001-01-01 through get_single_value.
+	row = frappe.db.sql(
+		"select value from `tabSingles` where doctype = %s and field = %s",
+		("E-Invoice Settings", "einvoice_start_date"),
+	)
+	value = row[0][0] if row else None
+	return getdate(value) if value else None
+
+
+def start_date_filters(group, start, only_attention=False):
+	"""(filters, or_filters) applying the E-Invoice Starting Date rule to a
+	query for a status group. Empty when there is no starting date or every
+	invoice of the group went to e-invoicing."""
+	if not start or group in SENT_GROUPS or only_attention:
+		return [], None
+	if group == "not_submitted":
+		# Not Submitted invoices went to e-invoicing only if a send was tried.
+		return [], [["posting_date", ">=", start], ["custom_einvoice_send_attempts", ">", 0]]
+	return [], [["posting_date", ">=", start]] + SENT_OR_FILTERS
 
 
 # Superset of "needs attention": rejected, failed, queued, or tried at least once.

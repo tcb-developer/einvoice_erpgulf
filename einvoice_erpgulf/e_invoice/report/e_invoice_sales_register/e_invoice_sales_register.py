@@ -161,6 +161,14 @@ def get_rows(filters, from_date, to_date, has_code):
 	list_filters += group_filters
 	if filters.only_attention and not or_filters:
 		or_filters = ss.ATTENTION_OR_FILTERS
+	# From E-Invoice Starting Date (set by the dashboard links): invoices from
+	# that date plus older ones that went to e-invoicing. Groups with their own
+	# OR filters hold only e-invoiced invoices, so the rule adds nothing there.
+	if cint(filters.from_start_date):
+		start_filters, start_or = ss.start_date_filters(group, ss.einvoice_start_date(), filters.only_attention)
+		list_filters += start_filters
+		if start_or:
+			or_filters = start_or
 
 	fields = BASE_FIELDS + (list(OPTIONAL_FIELDS) if has_code else [])
 	# get_list applies the user's permissions (for example a Company restriction).

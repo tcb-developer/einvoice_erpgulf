@@ -108,6 +108,8 @@ function einv_dash_report_url(dash, extra = {}) {
 		from_date: dash.range.from || "",
 		to_date: dash.range.to || "",
 		status: "submitted",
+		// Same E-Invoice Starting Date rule as the dashboard.
+		from_start_date: 1,
 	}, extra));
 	return `/app/query-report/${encodeURIComponent(EINV_DASH_REPORT)}?${params.toString()}`;
 }
@@ -337,10 +339,16 @@ function einv_dash_period_text(range) {
 
 function einv_dash_render_scope($body, dash) {
 	const company = dash.company ? frappe.utils.escape_html(dash.company) : __("All Companies");
+	// The E-Invoice Starting Date is the earliest date shown; older invoices
+	// count only when they were sent for e-invoicing.
+	const start = dash.start_date;
+	const floored = start && (!dash.range.from || start > dash.range.from);
+	const range = floored ? { from: start, to: dash.range.to } : dash.range;
+	const title = floored ? __("From the E-Invoice Starting Date. Older invoices sent for e-invoicing are included.") : "";
 	$body.find(".einv-dash__scope").html(
 		`<span class="einv-scope__company">${company}</span>
 		<span class="einv-scope__sep" aria-hidden="true">&middot;</span>
-		<span class="einv-scope__period">${__("Sales Invoices")}, ${einv_dash_period_text(dash.range)}</span>`
+		<span class="einv-scope__period" title="${frappe.utils.escape_html(title)}">${__("Sales Invoices")}, ${einv_dash_period_text(range)}</span>`
 	);
 }
 
@@ -362,6 +370,8 @@ function einv_dash_load($body, dash) {
 		})
 		.then((data) => {
 			if (request_no !== dash.request_no) return; // an older request finished late
+			dash.start_date = data.start_date || "";
+			einv_dash_render_scope($body, dash);
 			einv_dash_set_indicator(dash, data);
 			einv_dash_render_groups($body, dash, data);
 			einv_dash_render_charts($body, dash, data);
@@ -433,26 +443,9 @@ function einv_dash_render_groups($body, dash, data) {
 			: "";
 		let href = einv_dash_report_url(dash, { status: group.key });
 		if (group.key === "not_submitted") {
-			// The report gets the card's own dates (starting date or every date).
+			// All Not Submitted ticked: the report gets every date, without the starting date rule.
 			const ns = data.not_submitted || {};
-			href = ns.empty ? "" : einv_dash_report_url(dash, { status: group.key, from_date: ns.from || "", to_date: ns.to || "" });
-		}
-		if (!href) {
-			return `
-			<div class="einv-group" style="--einv-accent: ${group.color};" data-group="${group.key}"
-				title="${__("The E-Invoice Starting Date is after this period")}">
-				<div class="einv-group__head">
-					<span class="einv-group__chip" aria-hidden="true"></span>
-					<span class="einv-group__title">${__(group.title)}</span>
-				</div>
-				<div class="einv-group__value is-zero">0</div>
-				${amount}
-				<div class="einv-group__share">
-					<span class="einv-group__track"><span class="einv-group__fill" style="width: 0%"></span></span>
-					<span class="einv-group__share-text">${__("Before the E-Invoice Starting Date")}</span>
-				</div>
-				<div class="einv-group__note">${__(group.note)}</div>
-			</div>`;
+			if (ns.all) href = einv_dash_report_url(dash, { status: group.key, from_date: "", to_date: "", from_start_date: 0 });
 		}
 		return `
 			<a class="einv-group" href="${href}"
@@ -684,7 +677,7 @@ function einv_dash_show_help() {
 	});
 	dialog.fields_dict.help.$wrapper.html(`
 		<div class="einv-help">
-			<p class="einv-help__intro">${__("Everything follows the Company and Duration filters at the top. Amounts show only when one Company is selected. The label next to the title is green when that Company sends e-invoices and red when it does not.")}</p>
+			<p class="einv-help__intro">${__("Everything follows the Company and Duration filters at the top, starting from the E-Invoice Starting Date. Older invoices count only if they were sent for e-invoicing. Amounts show only when one Company is selected. The label next to the title is green when that Company sends e-invoices and red when it does not.")}</p>
 			<h5>${__("Cards")}</h5>
 			${EINV_DASH_GROUPS.map((g) => row(__(g.title), __(EINV_HELP_CARDS[g.key]))).join("")}
 			<p class="einv-help__tip">${__("Click a card to see those invoices in the E-Invoice Sales Register.")}</p>
@@ -890,7 +883,7 @@ class EInvoiceSalesList {
 			values[key] = key === "search" ? control.$input.val() : control.get_value();
 		});
 		const range = this.get_range();
-		return Object.assign(values, this.state, { company: range.company || "", from_date: range.from, to_date: range.to });
+		return Object.assign(values, this.state, { company: range.company || "", from_date: range.from, to_date: range.to, from_start_date: 1 });
 	}
 
 	load() {

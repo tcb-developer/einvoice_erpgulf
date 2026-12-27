@@ -31,9 +31,12 @@ def get_sales_invoices(
 	sort_order="desc",
 	page=1,
 	page_size=20,
+	from_start_date=0,
 ):
 	"""Sales Invoices for the E-Invoice Dashboard list: search, filters, sorting
-	and paging done here, so the list works over every invoice, not one page."""
+	and paging done here, so the list works over every invoice, not one page.
+	from_start_date applies the E-Invoice Starting Date rule (invoices from that
+	date plus older ones that went to e-invoicing)."""
 	frappe.has_permission("Sales Invoice", "read", throw=True)
 
 	filters = []
@@ -72,34 +75,65 @@ def get_sales_invoices(
 	page_size = cint(page_size) if cint(page_size) in PAGE_SIZES else 20
 	page = max(cint(page), 1)
 
-	total = frappe.get_list(
-		"Sales Invoice",
-		filters=filters,
-		or_filters=or_filters,
-		fields=["count(name) as total"],
-	)[0].total
+	fields = [
+		"name",
+		"customer",
+		"customer_name",
+		"company",
+		"posting_date",
+		"is_return",
+		"docstatus",
+		"currency",
+		"grand_total",
+		"custom_einvoice_status",
+		"custom_reporting_status",
+	]
+	order_by = f"{column} {direction}, name desc"
+	start = einvoice_start_date() if cint(from_start_date) else None
+	if not start:
+		total = frappe.get_list("Sales Invoice", filters=filters, or_filters=or_filters, fields=["count(name) as total"])[0].total
+		rows = frappe.get_list(
+			"Sales Invoice",
+			filters=filters,
+			or_filters=or_filters,
+			fields=fields,
+			order_by=order_by,
+			start=(page - 1) * page_size,
+			page_length=page_size,
+		)
+		return {"total": total, "page": page, "page_size": page_size, "rows": rows}
 
-	rows = frappe.get_list(
+	# Starting date rule with the search's own OR filters: one query for invoices
+	# from the starting date, one for the (few) older ones that went to
+	# e-invoicing, merged in sort order for the page.
+	older = frappe.get_list(
 		"Sales Invoice",
-		filters=filters,
-		or_filters=or_filters,
-		fields=[
-			"name",
-			"customer",
-			"customer_name",
-			"company",
-			"posting_date",
-			"is_return",
-			"docstatus",
-			"currency",
-			"grand_total",
-			"custom_einvoice_status",
-			"custom_reporting_status",
-		],
-		order_by=f"{column} {direction}, name desc",
-		start=(page - 1) * page_size,
-		page_length=page_size,
+		filters=filters + [["posting_date", "<", start]],
+		or_filters=ss.SENT_OR_FILTERS,
+		pluck="name",
+		limit_page_length=0,
 	)
+	parts = [filters + [["posting_date", ">=", start]]]
+	if older:
+		parts.append(filters + [["name", "in", older]])
+	total, rows, need = 0, [], page * page_size
+	for part in parts:
+		total += frappe.get_list("Sales Invoice", filters=part, or_filters=or_filters, fields=["count(name) as total"])[0].total
+		rows += frappe.get_list(
+			"Sales Invoice", filters=part, or_filters=or_filters, fields=fields, order_by=order_by, page_length=need
+		)
+	if len(parts) > 1:
+		rows.sort(key=lambda r: r.name, reverse=True)  # tie-break: name desc
+		# Same order as the database: empty values first when ascending, text
+		# without regard to case.
+		def key(r):
+			value = r[column]
+			if value is None:
+				return (0, "")
+			return (1, value.lower() if isinstance(value, str) else value)
+
+		rows.sort(key=key, reverse=direction == "desc")
+	rows = rows[(page - 1) * page_size : need]
 	return {"total": total, "page": page, "page_size": page_size, "rows": rows}
 
 
@@ -186,22 +220,13 @@ def _bucket_label(d, granularity):
 
 def einvoice_start_date():
 	"""E-Invoice Starting Date from E-Invoice Settings, or None."""
-	if not frappe.get_meta("E-Invoice Settings").has_field("einvoice_start_date"):
-		return None
-	# Raw value: an empty Date can read back as 0001-01-01 through get_single_value.
-	row = frappe.db.sql(
-		"select value from `tabSingles` where doctype = %s and field = %s",
-		("E-Invoice Settings", "einvoice_start_date"),
-	)
-	value = row[0][0] if row else None
-	return getdate(value) if value else None
+	return ss.einvoice_start_date()
 
 
 def not_submitted_window(from_date, to_date, all_dates):
-	"""Dates the Not Submitted card counts: every date when all_dates is set,
-	else the chosen range starting no earlier than the E-Invoice Starting Date,
-	so invoices from before e-invoicing started are left out. "empty" is set
-	when the starting date is after the range."""
+	"""What the Not Submitted card counts: every date when all_dates is set,
+	else the chosen range under the E-Invoice Starting Date rule. "from" is the
+	first date shown on the card."""
 	start = einvoice_start_date()
 	if all_dates:
 		return {"from": None, "to": None, "start_date": start, "all": True, "empty": False}
@@ -209,22 +234,16 @@ def not_submitted_window(from_date, to_date, all_dates):
 	window_to = getdate(to_date) if to_date else None
 	if start and (not window_from or start > window_from):
 		window_from = start
-	empty = bool(window_from and window_to and window_from > window_to)
-	return {"from": window_from, "to": window_to, "start_date": start, "all": False, "empty": empty}
+	return {"from": window_from, "to": window_to, "start_date": start, "all": False, "empty": False}
 
 
-def _not_submitted(company, window):
-	"""Count and amount of submitted invoices with no e-invoice in the window."""
+def _all_not_submitted(company):
+	"""Count and amount of submitted invoices with no e-invoice, every date
+	(the All Not Submitted tick)."""
 	result = {"count": 0, "amount": 0.0}
-	if window["empty"]:
-		return result
 	filters = [["docstatus", "=", 1]]
 	if company:
 		filters.append(["company", "=", company])
-	if window["from"]:
-		filters.append(["posting_date", ">=", window["from"]])
-	if window["to"]:
-		filters.append(["posting_date", "<=", window["to"]])
 	for r in frappe.get_list(
 		"Sales Invoice",
 		filters=filters,
@@ -254,9 +273,16 @@ def get_dashboard_data(company=None, from_date=None, to_date=None, all_not_submi
 	if to_date:
 		filters.append(["posting_date", "<=", getdate(to_date)])
 
+	# E-Invoice Starting Date rule: invoices from that date, plus older ones
+	# that went to e-invoicing (core/sales_status.start_date_filters). The
+	# attention panels read invoices that all went to e-invoicing, so they
+	# need no extra rule.
+	start = einvoice_start_date()
+	start_filters, start_or = ss.start_date_filters("submitted", start)
 	rows = frappe.get_list(
 		"Sales Invoice",
-		filters=filters,
+		filters=filters + start_filters,
+		or_filters=start_or,
 		fields=[
 			"posting_date",
 			"docstatus",
@@ -272,7 +298,7 @@ def get_dashboard_data(company=None, from_date=None, to_date=None, all_not_submi
 		limit_page_length=0,
 	)
 
-	cards = {key: {"count": 0, "amount": 0.0} for key in CARD_GROUPS if key != "not_submitted"}
+	cards = {key: {"count": 0, "amount": 0.0} for key in CARD_GROUPS}
 	stages = {stage: 0 for stage in ss.STAGES}
 	by_type = {"invoice": {s: 0 for s in ss.SUBMITTED_STAGES}, "credit_note": {s: 0 for s in ss.SUBMITTED_STAGES}}
 	trend_rows = []
@@ -304,14 +330,16 @@ def get_dashboard_data(company=None, from_date=None, to_date=None, all_not_submi
 		if i is not None:
 			trend[stage][i] += count
 
-	# Not Submitted follows the E-Invoice Starting Date (or every date when
-	# all_not_submitted is ticked); the stage split uses the same number.
+	# All Not Submitted ticked: that card (and the stage split) counts every
+	# date, without the starting date rule.
 	window = not_submitted_window(from_date, to_date, cint(all_not_submitted))
-	cards["not_submitted"] = _not_submitted(company, window)
-	stages[ss.NOT_SUBMITTED] = cards["not_submitted"]["count"]
+	if window["all"]:
+		cards["not_submitted"] = _all_not_submitted(company)
+		stages[ss.NOT_SUBMITTED] = cards["not_submitted"]["count"]
 	sent = sum(stages[s] for s in (ss.REPORTED, ss.WAITING, ss.REJECTED, ss.FAILED))
 	return {
 		"company": company or "",
+		"start_date": str(start) if start else "",
 		# None for All Companies; else whether the Company sends e-invoices.
 		"einvoice_enabled": _einvoice_enabled(company) if company else None,
 		"currency": frappe.get_cached_value("Company", company, "default_currency") if company else None,

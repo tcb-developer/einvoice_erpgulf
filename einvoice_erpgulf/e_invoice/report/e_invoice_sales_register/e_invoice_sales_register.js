@@ -81,6 +81,12 @@ frappe.query_reports["E-Invoice Sales Register"] = {
 			fieldtype: "Check",
 		},
 		{
+			fieldname: "from_start_date",
+			label: __("From E-Invoice Starting Date"),
+			fieldtype: "Check",
+			description: __("Invoices from the E-Invoice Starting Date, plus older invoices sent for e-invoicing"),
+		},
+		{
 			fieldname: "group_by_customer",
 			label: __("Group by Customer"),
 			fieldtype: "Check",
