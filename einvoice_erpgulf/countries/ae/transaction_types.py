@@ -237,7 +237,7 @@ def validate_transaction_type_details(doc, method=None):
 		frappe.throw(
 			frappe._("This invoice cannot be submitted yet. The Transaction Types selected ({0}) need these details on the e-invoice:").format(flags)
 			+ "<ul>" + "".join(f"<li>{p}</li>" for p in problems) + "</ul>"
-			+ frappe._("Fill them and submit again, or remove the Transaction Type if it does not apply."),
+			+ frappe._("Fill them and submit again, or remove the Transaction Type if it does not apply. Free Trade Zone and Exports cannot be removed: the system sets them from the invoice's warehouse, Place of Supply, Billing Address and VAT."),
 			title=frappe._("E-Invoice details missing"),
 		)
 

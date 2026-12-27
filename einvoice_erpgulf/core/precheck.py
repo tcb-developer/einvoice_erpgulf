@@ -36,7 +36,7 @@ GROUPS = {
 	SETUP: ("E-invoicing setup", "Ask the person who manages e-invoicing to fix the company's e-invoicing setup."),
 	CUSTOMER: ("Customer details", "Open the customer or its address, fill these in and save."),
 	PAYMENT: ("Payment Means", "Change the Payment Means on this invoice, or complete the company's bank details."),
-	TRANSACTION: ("Transaction Type details", "Fill these in, or remove the Transaction Type if it does not apply."),
+	TRANSACTION: ("Transaction Type details", "Fill these in, or remove the Transaction Type if it does not apply. Free Trade Zone and Exports cannot be removed: the system sets them from the invoice's warehouse, Place of Supply, Billing Address and VAT."),
 	SELLER: ("Company details", "These are on your own company's record or address."),
 	ITEMS: ("Item rows", "Correct these rows on this invoice."),
 	OTHER: ("Other e-invoice details", "Correct these on this invoice."),
