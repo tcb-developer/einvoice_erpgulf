@@ -1,0 +1,69 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "field:unit_code",
+ "creation": "2026-12-29 20:30:00.000000",
+ "description": "Unit of measure codes accepted on e-invoices (UN/ECE Rec 20 and Rec 21, as listed by Marmin). Each ERP UOM links to one of these in its E-Invoice Unit Code field.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "unit_code",
+  "column_break_1",
+  "unit_name"
+ ],
+ "fields": [
+  {
+   "fieldname": "unit_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Unit Code",
+   "reqd": 1,
+   "unique": 1,
+   "description": "The code sent on the e-invoice, e.g. EA, XBX, KGM"
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "unit_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Unit Name"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-29 20:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "E-Invoice",
+ "name": "E-Invoice UOM",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "All"
+  }
+ ],
+ "row_format": "Dynamic",
+ "search_fields": "unit_name",
+ "show_title_field_in_link": 0,
+ "sort_field": "unit_code",
+ "sort_order": "ASC",
+ "states": []
+}

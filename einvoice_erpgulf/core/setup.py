@@ -69,6 +69,10 @@ def after_migrate():
 	from einvoice_erpgulf.countries.ae.transaction_types import ensure_transaction_types
 
 	ensure_transaction_types()
+	from einvoice_erpgulf.countries.ae.einvoice_uom import sync_einvoice_uoms
+
+	# E-Invoice UOM: import missing unit codes, map UOMs that have none.
+	sync_einvoice_uoms()
 	if frappe.db.has_column("Journal Entry", "custom_einvoice_item"):
 		from einvoice_erpgulf.countries.ae.providers.marmin.journal_entry import ensure_item_group
 

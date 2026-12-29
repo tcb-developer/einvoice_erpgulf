@@ -3,6 +3,8 @@ ISO 3166 country codes, UN/ECE Rec 20 units, UNCL1001 document type codes,
 and the small label parsers every adapter needs.
 """
 
+import frappe
+
 # ---------------------------------------------------------------- UNCL1001 document type codes
 INVOICE_TYPE_TAX_INVOICE = "380"
 INVOICE_TYPE_CREDIT_NOTE = "381"
@@ -50,6 +52,18 @@ def uom_to_unece(uom, table=None, default="EA"):
 		return default
 	return table.get(uom.strip().lower(), uom.strip().upper() or default)
 
+
+
+
+UOM_CODE_FIELD = "custom_einvoice_unit_code"
+
+
+def uom_unit_code_override(uom):
+	"""The E-Invoice Unit Code (a link to E-Invoice UOM) set on the UOM
+	master, or "" when none is set (the provider's own table is used then)."""
+	if not uom or not frappe.db.has_column("UOM", UOM_CODE_FIELD):
+		return ""
+	return (frappe.db.get_value("UOM", uom.strip(), UOM_CODE_FIELD) or "").strip().upper()
 
 # ---------------------------------------------------------------- label parsing
 def split_code(label):

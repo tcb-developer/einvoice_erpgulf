@@ -161,6 +161,11 @@ override_whitelisted_methods = {
     "frappe.desk.form.linked_with.get_submitted_linked_docs": "einvoice_erpgulf.core.cancel_guard.get_submitted_linked_docs",
 }
 
+# Link search on E-Invoice UOM: exact code or unit name first.
+standard_queries = {
+    "E-Invoice UOM": "einvoice_erpgulf.e_invoice.doctype.e_invoice_uom.e_invoice_uom.search_einvoice_uom",
+}
+
 doc_events = {
     "Company": {
         "validate": [

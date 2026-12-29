@@ -1540,9 +1540,13 @@ class MarminAdapter(BaseAdapter):
         }
 
     def _unit_code(self, uom):
+        """The UOM's E-Invoice Unit Code (UOM master) if set, else Marmin's
+        table, else EA."""
         if not uom:
             return "EA"
-        return MARMIN_UOM_TO_UNECE_CODE.get(uom.strip().lower(), "EA")
+        from einvoice_erpgulf.core.codes import uom_unit_code_override
+
+        return uom_unit_code_override(uom) or MARMIN_UOM_TO_UNECE_CODE.get(uom.strip().lower(), "EA")
 
 
 MARMIN_PROVIDER_NAME = "Marmin AI Software Design LLC"

@@ -100,6 +100,10 @@ MESSAGE_RULES = (
 	 lambda m: _("Peppol ID {0} is not registered on the e-invoicing network. Check it on the Customer, "
 	             "or use 9900000098 if the customer is not on the network yet").format(m.group(1).rstrip(".")),
 	 WHOLE, None),
+	(re.compile(r"unit code must be valid", re.I),
+	 lambda m: _("the e-invoice does not accept this UOM's unit code. Open the UOM and set its "
+	             "E-Invoice Unit Code (a UN/ECE code, e.g. EA for pieces, XBX for a box), then send again"),
+	 FIELD, "unit_code"),
 	(re.compile(r"already exists", re.I),
 	 lambda m: _("this number already has an e-invoice at the provider"), FIELD, "document_number"),
 	(re.compile(r"^(this field is required|this field may not be (blank|null)|this field cannot be (blank|empty|null)|must not be (blank|null|empty)|is required|required|field required)\.?$", re.I),
