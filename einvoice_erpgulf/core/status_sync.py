@@ -9,6 +9,10 @@ INVOICE_DOCTYPES = ("Sales Invoice", "Purchase Invoice")
 DEFAULT_FINAL_STATUSES = ("reported", "delivered", "rejected", "failed")
 SYNC_LOOKBACK_DAYS = 7
 SYNC_BATCH_SIZE = 50
+# Default Document ID of a Sales / Purchase Invoice that was never sent: no
+# status to ask for (it filled the Error Log with "Submit response not
+# found in Invoice" every 5 minutes, 29 Dec 2026).
+NO_DOCUMENT_ID = "Not Submitted"
 
 # E-Invoice Status of a sent invoice the network rejected afterwards (for
 # Marmin: delivery to the buyer failed and the FTA tax data was withdrawn).
@@ -106,11 +110,16 @@ def refresh_invoice_status(doctype, invoice_name):
 def sync_pending_invoices():
     """Scheduled every 5 minutes (hooks.py). For every ASP: submitted
     invoices from the last SYNC_LOOKBACK_DAYS days that have a Document ID
-    and are not final yet, or are still missing XML / PDF. Only companies
-    with e-invoicing switched on: nothing is asked for the others."""
+    (not the "Not Submitted" default) and are not final yet, or are still
+    missing XML / PDF. Only companies with e-invoicing switched on, and
+    Purchase Invoices only where "Send Purchase Invoices for E-Invoicing" is
+    ticked: nothing is asked for the others."""
+    from einvoice_erpgulf.core.validation import purchase_einvoicing_enabled
+
     companies = einvoice_enabled_companies()
     if not companies:
         return
+    purchase_companies = [company for company in companies if purchase_einvoicing_enabled(company)]
     since = frappe.utils.add_days(frappe.utils.nowdate(), -SYNC_LOOKBACK_DAYS)
 
     doctypes = INVOICE_DOCTYPES
@@ -118,14 +127,18 @@ def sync_pending_invoices():
         doctypes = doctypes + ("Journal Entry",)  # Credit Note Journal Entries (UAE)
 
     for doctype in doctypes:
+        doctype_companies = purchase_companies if doctype == "Purchase Invoice" else companies
+        if not doctype_companies:
+            continue
         rows = frappe.get_all(
             doctype,
-            filters={
-                "docstatus": 1,
-                "company": ["in", companies],
-                "custom_document_id": ["is", "set"],
-                "posting_date": [">=", since],
-            },
+            filters=[
+                [doctype, "docstatus", "=", 1],
+                [doctype, "company", "in", doctype_companies],
+                [doctype, "custom_document_id", "is", "set"],
+                [doctype, "custom_document_id", "!=", NO_DOCUMENT_ID],
+                [doctype, "posting_date", ">=", since],
+            ],
             or_filters=[
                 [doctype, "custom_reporting_status", "is", "not set"],
                 [doctype, "custom_reporting_status", "not in", list(DEFAULT_FINAL_STATUSES)],
