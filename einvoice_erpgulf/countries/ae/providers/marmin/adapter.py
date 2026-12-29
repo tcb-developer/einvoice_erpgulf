@@ -267,7 +267,10 @@ MARMIN_ENDPOINT_SCHEME_ID_UAE = DEFAULT_ENDPOINT_SCHEME
 # it against Marmin's docs and change only this line if theirs differs.
 MARMIN_PURCHASE_CREDIT_NOTE_TYPE_CODE = "261"
 MARMIN_PURCHASE_CREDIT_NOTE_PATH = "purchase-credit-notes"
-MARMIN_UOM_TO_UNECE_CODE = UOM_TO_UNECE
+# Marmin refuses "BX" for a box ("Unit code must be valid": sandbox test, and
+# production RMA-CN-2026-00433 on 29 Dec 2026); it accepts "XBX" (and H87).
+# An E-Invoice Unit Code set on the UOM master overrides this table.
+MARMIN_UOM_TO_UNECE_CODE = {**UOM_TO_UNECE, "box": "XBX"}
 
 
 class MarminAdapter(BaseAdapter):
