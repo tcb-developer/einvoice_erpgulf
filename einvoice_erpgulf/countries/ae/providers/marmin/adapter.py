@@ -183,6 +183,18 @@ def marmin_note(text):
     return " ".join(re.sub(r"[^A-Za-z0-9 ]+", " ", text or "").split())
 
 
+def marmin_registration_id(value):
+    """Marmin accepts only letters and numbers in a buyer's legal registration
+    number (production, INV-2026-13445, 28 Dec 2026: "buyer identification
+    should include only alphanumeric values" for the Bahrain CR "123344 - 1").
+    The Customer keeps the number as printed on the certificate, and printed
+    documents show it that way; only the e-invoice drops the other characters,
+    so "123344 - 1" is sent as "1233441"."""
+    import re
+
+    return re.sub(r"[^A-Za-z0-9]+", "", value or "")
+
+
 def collection_term_payment_means_code(term):
     """Payment Means Code mapped on a Payment Collection Term, or ""."""
     if not term or not frappe.get_meta("Payment Collection Term").has_field("custom_payment_means_code"):
@@ -1409,9 +1421,18 @@ class MarminAdapter(BaseAdapter):
                     "needs the customer's commercial registration. Fill in on the Customer: {1}"
                 ).format(doc.customer, "; ".join(missing))
             )
+        number = customer_doc.get("custom_trade_license_number") or customer_doc.get("trade_licence_no")
+        company_id = marmin_registration_id(number)
+        if not company_id:
+            frappe.throw(
+                _(
+                    "Customer {0}'s Trade License Number {1} has no letters or numbers. "
+                    "Enter the customer's commercial registration (CR) number."
+                ).format(doc.customer, frappe.bold(number))
+            )
         return {
             "scheme_agency_id": "TL",
-            "company_id": (customer_doc.get("custom_trade_license_number") or customer_doc.get("trade_licence_no")).strip(),
+            "company_id": company_id,
             "authority_name": customer_doc.custom_legal_registration_authority.strip(),
         }
 
