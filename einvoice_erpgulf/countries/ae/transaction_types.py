@@ -7,6 +7,8 @@ multi-select of E-Invoice Transaction Type); nothing picked is a normal
 sale, 00000000.
 """
 
+import json
+
 import frappe
 
 DOCTYPE = "E-Invoice Transaction Type"
@@ -102,9 +104,12 @@ def apply_customer_transaction_types(doc, method=None):
 
 
 FREE_TRADE_ZONE = "Free Trade Zone"
-# Set by the system on a Sales Invoice, never picked by hand (Finance sheet
-# "Transaction Types", Ashik, 25-26 Dec 2026). The other six stay manual.
-AUTO_TYPES = (FREE_TRADE_ZONE, EXPORTS)
+# Set by the system when a Sales Invoice is saved (Finance sheet "Transaction
+# Types", Ashik, 25-26 Dec 2026). Since 30 Dec 2026 each can be switched off
+# in E-Invoice Settings (free_zone.auto_transaction_types), every type can be
+# picked by hand, and a type the user changed is never overridden: STATE_FIELD
+# keeps what the system last set, as JSON {"Free Trade Zone": 0, "Exports": 1}.
+STATE_FIELD = "custom_einvoice_auto_transaction_types"
 UAE = "United Arab Emirates"
 
 
@@ -121,8 +126,9 @@ def billing_outside_uae(doc):
 def auto_transaction_types(doc):
 	"""(free_trade_zone, export) for a Sales Invoice:
 
-	- Free Trade Zone: issued from Jebel Ali (Place of Supply or an MFC
-	  warehouse, the same rule as the Commercial Invoice).
+	- Free Trade Zone: issued from a Free Zone (a Place of Supply or
+	  Warehouse listed in E-Invoice Settings, the same rule as the
+	  Commercial Invoice).
 	- Exports: Billing Address outside the UAE, and on a mainland invoice
 	  also every line zero rated. Finance zero-rates only when the customer
 	  promises export documents, so a foreign buyer billed with VAT is a
@@ -145,23 +151,61 @@ def auto_transaction_types(doc):
 
 
 def set_auto_transaction_types(doc, method=None):
-	"""Sales Invoice validate (before the code is stored): Free Trade Zone
-	and Exports follow auto_transaction_types on every save of a draft; a
-	hand-picked or customer-default one is replaced. Only for a company with
-	e-invoicing on."""
+	"""Sales Invoice validate (before the code is stored): on every save of a
+	draft, Free Trade Zone and Exports follow auto_transaction_types, for each
+	type switched on in E-Invoice Settings and only for a company with
+	e-invoicing on. A type the user changed since the system last set it
+	(added or removed by hand) is left as the user set it. Before the first
+	automatic decision, a type on the invoice that is not one of the
+	customer's default Transaction Types was picked by the user and is kept;
+	a customer default is replaced by the rule."""
 	if doc.docstatus != 0 or not doc.meta.has_field(TABLE_FIELD):
 		return
 	if not frappe.db.get_value("Company", doc.company, "custom_einvoice_enabled"):
 		return
+	from einvoice_erpgulf.countries.ae.free_zone import auto_transaction_types as managed_types
+
+	managed = set(managed_types())
+	if not managed:
+		return
+	state = _auto_state(doc)
 	free_zone, export = auto_transaction_types(doc)
-	wanted = {name for name, on in ((FREE_TRADE_ZONE, free_zone), (EXPORTS, export)) if on}
-	rows = doc.get(TABLE_FIELD) or []
-	for row in [r for r in rows if r.transaction_type in AUTO_TYPES and r.transaction_type not in wanted]:
-		doc.remove(row)
+	decided = {FREE_TRADE_ZONE: free_zone, EXPORTS: export}
 	present = {r.transaction_type for r in doc.get(TABLE_FIELD) or []}
+	defaults = None
 	for name in (FREE_TRADE_ZONE, EXPORTS):
-		if name in wanted and name not in present:
+		if name not in managed:
+			continue
+		if name in state and (name in present) != state[name]:
+			continue  # changed by the user since the system set it
+		if name not in state and name in present:
+			if defaults is None:
+				defaults = set(customer_transaction_types(doc.get("customer")))
+			if name not in defaults:
+				# Picked by the user before the first save: kept. What the
+				# rule decided is still recorded, so a later change by the
+				# user is told apart from the system's own choice.
+				state[name] = bool(decided[name])
+				continue
+		if decided[name] and name not in present:
 			doc.append(TABLE_FIELD, {"transaction_type": name})
+		elif not decided[name] and name in present:
+			for row in [r for r in doc.get(TABLE_FIELD) if r.transaction_type == name]:
+				doc.remove(row)
+		state[name] = bool(decided[name])
+	if doc.meta.has_field(STATE_FIELD):
+		doc.set(STATE_FIELD, json.dumps({k: int(v) for k, v in sorted(state.items())}))
+
+
+def _auto_state(doc):
+	"""{type: bool} the system last set on this invoice; {} before the first save."""
+	try:
+		value = json.loads(doc.get(STATE_FIELD) or "{}")
+	except ValueError:
+		return {}
+	if not isinstance(value, dict):
+		return {}
+	return {k: bool(v) for k, v in value.items() if k in (FREE_TRADE_ZONE, EXPORTS)}
 
 
 def export_delivery_address(doc):

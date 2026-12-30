@@ -84,10 +84,6 @@ INVOICE_TYPE_LABELS = {
 
 NOT_REPORTED = "NOT SUBMITTED"
 
-# Jebel Ali invoices (Finance, 30 Nov 2026: "Place of supply or MFC WH").
-JEBEL_ALI_PLACES_OF_SUPPLY = {"JABEL ALI", "JAFZA", "JEBEL ALI, UAE"}
-JEBEL_ALI_WAREHOUSE_PREFIX = "MFC "
-
 # Supplies that need no Tax Invoice: Exempt and Not subject to VAT.
 NO_TAX_INVOICE_CODES = {"E", "O"}
 
@@ -128,13 +124,14 @@ def _invoice_type_code(is_return, commercial):
 
 def is_jebel_ali_invoice(doc):
 	"""Finance (30 Nov 2026): an invoice issued from Jebel Ali is a Commercial
-	Invoice; it is recognised by its Place of Supply or an MFC warehouse."""
-	if (doc.get("place_of_supply") or "").strip().upper() in JEBEL_ALI_PLACES_OF_SUPPLY:
+	Invoice. It is recognised by its Place of Supply or a line's warehouse, as
+	listed in E-Invoice Settings > Free Trade Zone and Exports (free_zone)."""
+	from einvoice_erpgulf.countries.ae.free_zone import free_zone_places, free_zone_warehouses
+
+	if (doc.get("place_of_supply") or "").strip().upper() in free_zone_places():
 		return True
-	return any(
-		(row.get("warehouse") or "").upper().startswith(JEBEL_ALI_WAREHOUSE_PREFIX)
-		for row in doc.get("items") or []
-	)
+	warehouses = free_zone_warehouses()
+	return bool(warehouses) and any(row.get("warehouse") in warehouses for row in doc.get("items") or [])
 
 
 def is_commercial_invoice(doc):

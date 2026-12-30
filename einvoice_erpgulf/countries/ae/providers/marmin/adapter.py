@@ -36,8 +36,8 @@ def _marmin_sales_invoice_type_code(doc):
     "380" Tax Invoice, "381" Tax Credit Note, "480" Commercial Invoice, "81"
     Commercial Credit Note.
 
-    Finance (30 Nov 2026): an invoice issued from Jebel Ali (Place of Supply or
-    an MFC warehouse) is a Commercial Invoice, and so is one whose lines are all
+    Finance (30 Nov 2026): an invoice issued from Jebel Ali (a Free Zone Place of
+    Supply or Warehouse in E-Invoice Settings) is a Commercial Invoice, and so is one whose lines are all
     Exempt or Not subject to VAT; a VAT 5% line keeps it a Tax Invoice. The rule
     lives in print_details.is_commercial_invoice, so the e-invoice and the
     printed title always agree (until 01 Dec 2026 only the header VAT Category

@@ -12,7 +12,7 @@ calculates:
   VAT Category, as before);
 - 5% lines (S, AE) and Exempt lines keep their template's category.
 
-The Jebel Ali / MFC warehouse rule (commercial invoice, Z sent as O) is
+The Jebel Ali (Free Zone) rule (commercial invoice, Z sent as O) is
 separate and unchanged.
 """
 
@@ -85,7 +85,7 @@ def apply_tax_category(payload, doc):
 def line_vat_codes(doc):
 	"""The VAT category code of every item line, as the e-invoice sends it:
 	the row's Item Tax Template, else default_vat_label; Z becomes O under an
-	"O" Tax Category or on a Commercial Invoice (Jebel Ali / MFC rule)."""
+	"O" Tax Category or on a Commercial Invoice (Jebel Ali / Free Zone rule)."""
 	from einvoice_erpgulf.countries.ae.print_details import is_commercial_invoice
 
 	fallback = _code(default_vat_label(doc))

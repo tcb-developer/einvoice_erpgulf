@@ -1,4 +1,12 @@
 frappe.ui.form.on("E-Invoice Settings", {
+	onload(frm) {
+		// Free Zone Places of Supply: offer the Sales Invoice's Place of Supply options.
+		frappe.model.with_doctype("Sales Invoice", () => {
+			const field = frappe.meta.get_docfield("Sales Invoice", "place_of_supply");
+			const options = ((field && field.options) || "").split("\n").filter(Boolean);
+			frm.fields_dict.free_zone_places_of_supply.grid.update_docfield_property("place_of_supply", "options", options);
+		});
+	},
 	refresh(frm) {
 		frm.add_custom_button(__("Send Pending E-Invoices"), () => {
 			frappe.call({

@@ -35,8 +35,34 @@ class EInvoiceSettings(Document):
 			frappe.throw(
 				_("Sender Name can have only letters, numbers and spaces (for example Newcom E Invoicing): the mail system removes a hyphen and most other symbols.")
 			)
+		self.validate_free_zone()
 		roles = set()
 		for row in self.get("force_submit_roles") or []:
 			if row.role in roles:
 				frappe.throw(_("Force Submit Roles row {0}: role {1} is listed twice.").format(row.idx, frappe.bold(row.role)))
 			roles.add(row.role)
+
+	def validate_free_zone(self):
+		"""Free Zone Places of Supply: each one a Sales Invoice Place of Supply,
+		listed once. Free Zone Warehouses: each listed once."""
+		field = frappe.get_meta("Sales Invoice").get_field("place_of_supply")
+		options = {o.strip().upper(): o.strip() for o in ((field and field.options) or "").split("\n") if o.strip()}
+		seen = set()
+		for row in self.get("free_zone_places_of_supply") or []:
+			value = (row.place_of_supply or "").strip()
+			key = value.upper()
+			if options and key not in options:
+				frappe.throw(
+					_("Free Zone Places of Supply row {0}: {1} is not a Place of Supply on the Sales Invoice.").format(
+						row.idx, frappe.bold(value)
+					)
+				)
+			if key in seen:
+				frappe.throw(_("Free Zone Places of Supply row {0}: {1} is listed twice.").format(row.idx, frappe.bold(value)))
+			seen.add(key)
+			row.place_of_supply = options.get(key, value)
+		warehouses = set()
+		for row in self.get("free_zone_warehouses") or []:
+			if row.warehouse in warehouses:
+				frappe.throw(_("Free Zone Warehouses: {0} is listed twice.").format(frappe.bold(row.warehouse)))
+			warehouses.add(row.warehouse)

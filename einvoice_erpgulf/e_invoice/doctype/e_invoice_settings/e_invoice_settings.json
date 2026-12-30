@@ -15,6 +15,12 @@
   "retry_failed_from",
   "force_submit_section",
   "force_submit_roles",
+  "free_zone_section",
+  "auto_free_trade_zone",
+  "free_zone_places_of_supply",
+  "free_zone_warehouses",
+  "column_break_free_zone",
+  "auto_exports",
   "sender_section",
   "last_sender_started_on",
   "last_sender_finished_on",
@@ -84,6 +90,44 @@
    "description": "Only users with an active role in this table see the Force Submit button when a Sales Invoice's e-invoice cannot be created, and only they can force submit. Leave empty and nobody can force submit."
   },
   {
+   "fieldname": "free_zone_section",
+   "fieldtype": "Section Break",
+   "label": "Free Trade Zone and Exports",
+   "description": "How the system sets the Transaction Types Free Trade Zone and Exports when a draft Sales Invoice is saved. Every Transaction Type can still be picked on the invoice: once a user changes Free Trade Zone or Exports there, the system leaves that type as the user set it."
+  },
+  {
+   "default": "1",
+   "fieldname": "auto_free_trade_zone",
+   "fieldtype": "Check",
+   "label": "Set Free Trade Zone Automatically",
+   "description": "On save, adds Free Trade Zone to an invoice issued from a Free Zone (a Place of Supply or Warehouse listed below) and removes it from one that is not."
+  },
+  {
+   "fieldname": "free_zone_places_of_supply",
+   "fieldtype": "Table",
+   "label": "Free Zone Places of Supply",
+   "options": "E-Invoice Free Zone Place",
+   "description": "An invoice with one of these Places of Supply is issued from a Free Zone. It also goes as a Commercial Invoice."
+  },
+  {
+   "fieldname": "free_zone_warehouses",
+   "fieldtype": "Table MultiSelect",
+   "label": "Free Zone Warehouses",
+   "options": "E-Invoice Free Zone Warehouse",
+   "description": "An invoice with any line from one of these warehouses (or a warehouse under it) is issued from a Free Zone. It also goes as a Commercial Invoice."
+  },
+  {
+   "fieldname": "column_break_free_zone",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "auto_exports",
+   "fieldtype": "Check",
+   "label": "Set Exports Automatically",
+   "description": "On save, adds Exports when the invoice's Billing Address is outside the UAE and, on an invoice not issued from a Free Zone, every line is zero rated. Removes it otherwise."
+  },
+  {
    "fieldname": "sender_section",
    "fieldtype": "Section Break",
    "label": "Send Pending E-Invoices"
@@ -115,7 +159,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-27 17:00:00.000000",
+ "modified": "2026-12-30 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "E-Invoice",
  "name": "E-Invoice Settings",
