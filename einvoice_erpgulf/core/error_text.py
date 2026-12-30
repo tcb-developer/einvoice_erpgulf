@@ -82,11 +82,7 @@ BLOCK_LABELS = (
 	(re.compile(r"^billing_reference"), "Original invoice"),
 )
 
-COMMERCIAL = (
-	"this is a Commercial {0} (issued from Jebel Ali, or with no VAT on any line), so its "
-	"VAT Category must be E - Exempt or O - Not subject to VAT, with 0% VAT. Change the "
-	"row's Item Tax Template, or issue it from outside Jebel Ali if VAT 5% is right"
-)
+COMMERCIAL = "Commercial {0}: VAT Category E - Exempt or O - Not subject to VAT"
 
 # Kinds of rewrite: WHOLE replaces the field label too (both 480 rules give
 # one sentence per row, so it shows once); SHORT reads "<field> is missing";
@@ -98,15 +94,13 @@ MESSAGE_RULES = (
 	 lambda m: _(COMMERCIAL).format(_("Invoice") if m.group(1).lower() == "invoice" else _("Credit Note")),
 	 WHOLE, None),
 	(re.compile(r"not onboarded with the endpoint id provided:?\s*(\S+)", re.I),
-	 lambda m: _("Peppol ID {0} is not registered on the e-invoicing network. Check it on the Customer, "
-	             "or use 9900000098 if the customer is not on the network yet").format(m.group(1).rstrip(".")),
+	 lambda m: _("PEPPOL ID {0} is not registered on the e-invoicing network").format(m.group(1).rstrip(".")),
 	 WHOLE, None),
 	(re.compile(r"buyer identifier or vat identifier is mandatory", re.I),
 	 lambda m: _("Tax ID or Buyer Identifier is missing"),
 	 WHOLE, None),
 	(re.compile(r"unit code must be valid", re.I),
-	 lambda m: _("the e-invoice does not accept this UOM's unit code. Open the UOM and set its "
-	             "E-Invoice Unit Code (a UN/ECE code, e.g. EA for pieces, XBX for a box), then send again"),
+	 lambda m: _("E-Invoice Unit Code is not valid"),
 	 FIELD, "unit_code"),
 	(re.compile(r"already exists", re.I),
 	 lambda m: _("this number already has an e-invoice at the provider"), FIELD, "document_number"),
