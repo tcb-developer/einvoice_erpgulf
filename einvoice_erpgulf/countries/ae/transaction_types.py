@@ -299,7 +299,7 @@ def transaction_type_problems(doc):
 	if flags[0] == "1":  # Free Trade Zone
 		if doc.get("customer") and not (frappe.db.get_value("Customer", doc.customer, "custom_fz_beneficiary_id") or "").strip():
 			problems.append(frappe._(
-				"Free Trade Zone: enter the FZ Beneficiary ID on Customer {0} (the Free Zone entity's 10-digit TIN or 15-digit TRN)"
+				"Free Trade Zone: FZ Beneficiary ID on Customer {0}"
 			).format(frappe.utils.get_link_to_form("Customer", doc.customer, doc.customer_name or doc.customer)))
 
 	if flags[2] == "1":  # Profit Margin Scheme
@@ -314,15 +314,13 @@ def transaction_type_problems(doc):
 
 	if flags[3] == "1":  # Summary Invoice
 		if not doc.get("from_date") or not doc.get("to_date"):
-			problems.append(frappe._("Summary Invoice: fill From Date and To Date (the period this invoice covers)"))
+			problems.append(frappe._("Summary Invoice: From Date, To Date"))
 		elif frappe.utils.getdate(doc.from_date) > frappe.utils.getdate(doc.to_date):
 			problems.append(frappe._("Summary Invoice: From Date must be on or before To Date"))
 
 	if flags[5] == "1":  # Agent Billing
 		if not _is_trn(doc.get("custom_principal_trn")):
-			problems.append(frappe._(
-				"Agent Billing: enter the principal's TRN in Principal TRN (15 digits, starting with 1 and ending with 03)"
-			))
+			problems.append(frappe._("Agent Billing: Principal TRN"))
 
 	if flags[6] == "1":  # E-commerce
 		problems += [frappe._("Supply Through E-commerce: {0}").format(p) for p in _address_problems(doc.get("shipping_address_name"), frappe._("delivery location"), False)]

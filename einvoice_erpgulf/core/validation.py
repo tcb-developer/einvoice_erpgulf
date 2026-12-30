@@ -222,27 +222,16 @@ def customer_identifier_missing(customer, endpoint_id, commercial=False):
         number = (customer.get("custom_trade_license_number") or customer.get("trade_licence_no") or "").strip()
         authority = (customer.get("custom_legal_registration_authority") or "").strip()
         if id_type and id_type != TRADE_LICENSE:
-            missing.append(_("Legal Registration Identifier Type: select 'Commercial/Trade license' or leave it empty"))
+            missing.append(_("Legal Registration Identifier Type"))
         if not number:
-            missing.append(
-                _("Trade License Number (a Commercial Invoice / Credit Note always needs it)")
-                if commercial
-                else _("Trade License Number")
-            )
+            missing.append(_("Trade License Number"))
         if not authority:
-            missing.append(
-                _(
-                    "Legal Registration Authority: the body that issued the licence, "
-                    "e.g. Dubai Department of Economy and Tourism"
-                )
-            )
+            missing.append(_("Legal Registration Authority"))
     if not tin and not has_trn(customer.get("tax_id")):
         if endpoint_id == DEEMED_SUPPLY_ENDPOINT_ID:
-            missing.append(_("Tax ID (Tax tab): the customer's 15-digit TRN"))
+            missing.append(_("Tax ID"))
         elif not (customer.get("custom_buyer_identifier") or "").strip():
-            missing.append(
-                _("Tax ID (Tax tab): the customer's 15-digit TRN, or its Buyer Identifier")
-            )
+            missing.append(_("Tax ID or Buyer Identifier"))
     return missing
 
 
@@ -259,13 +248,11 @@ def foreign_commercial_missing(customer):
     missing = []
     id_type = (customer.get("custom_legal_registration_identifier_type") or "").strip()
     if id_type and id_type != TRADE_LICENSE:
-        missing.append(_("Legal Registration Identifier Type: select 'Commercial/Trade license' or leave it empty"))
+        missing.append(_("Legal Registration Identifier Type"))
     if not (customer.get("custom_trade_license_number") or customer.get("trade_licence_no") or "").strip():
-        missing.append(_("Trade License Number: the customer's commercial registration (CR) number in its own country"))
+        missing.append(_("Trade License Number"))
     if not (customer.get("custom_legal_registration_authority") or "").strip():
-        missing.append(
-            _("Legal Registration Authority: the body that issued the CR, e.g. Ministry of Industry and Commerce, Bahrain")
-        )
+        missing.append(_("Legal Registration Authority"))
     return missing
 
 
@@ -294,7 +281,7 @@ def customer_einvoice_problems(customer, address_name=None, export=False, commer
     # Same address the adapter sends: the document's, else Customer Primary Address.
     address_name = address_name or frappe.db.get_value("Customer", customer, "customer_primary_address")
     if not address_name:
-        problems.append(("Customer", customer, [_("Address (select one on the document or set a Customer Primary Address)")]))
+        problems.append(("Customer", customer, [_("Address")]))
         return problems
 
     address = frappe.get_doc("Address", address_name)
@@ -317,7 +304,7 @@ def customer_einvoice_problems(customer, address_name=None, export=False, commer
         if not emirate:
             missing.append(_("Emirate"))
         elif not emirate_code(emirate):
-            missing.append(_("Emirate (\"{0}\" is not a UAE emirate)").format(emirate))
+            missing.append(_("Emirate"))
     elif (address.country or "").strip() and not (
         (address.get("state") or address.get("custom_governorate") or "").strip()
     ):
