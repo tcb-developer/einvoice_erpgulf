@@ -1401,6 +1401,15 @@ class MarminAdapter(BaseAdapter):
                 "tax_scheme": "VAT",
             }
 
+        # Buyer identifier (IBT-046) from the Customer's Buyer Identifier.
+        # PINT AE ibr-135-ae needs it, or a buyer TRN, on an invoice that is
+        # not an export when the Peppol ID is not a TIN (e.g. a buyer abroad
+        # billed with 9900000098). Marmin takes it as party_identification_id
+        # without a scheme id (sandbox 30 Dec 2026: approved end to end).
+        buyer_identifier = (customer_doc.get("custom_buyer_identifier") or "").strip()
+        if buyer_identifier:
+            party["party_identification_id"] = buyer_identifier
+
         # A Commercial Invoice / Credit Note (480 / 81) to a buyer outside the
         # UAE carries the buyer's home-country commercial registration (CR) as
         # its legal registration: Marmin rejects it otherwise ("Buyer legal

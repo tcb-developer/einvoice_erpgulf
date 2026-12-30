@@ -30,6 +30,7 @@ FIELD_LABELS = (
 	("tax_category.percent", "VAT rate"),
 	("tax_category.tax_exemption_reason_code", "VAT exemption reason"),
 	("party_tax_scheme.company_id", "TRN"),
+	("party_identification_id", "Buyer Identifier"),
 	("party_legal_entity.company_id", "Trade licence / legal registration number"),
 	("party_legal_entity.registration_name", "Legal name"),
 	("postal_address.street_name", "Address Line 1"),
@@ -99,6 +100,12 @@ MESSAGE_RULES = (
 	(re.compile(r"not onboarded with the endpoint id provided:?\s*(\S+)", re.I),
 	 lambda m: _("Peppol ID {0} is not registered on the e-invoicing network. Check it on the Customer, "
 	             "or use 9900000098 if the customer is not on the network yet").format(m.group(1).rstrip(".")),
+	 WHOLE, None),
+	(re.compile(r"buyer identifier or vat identifier is mandatory", re.I),
+	 lambda m: _("the customer has no UAE TRN and this invoice is not an export, so the e-invoice "
+	             "needs a buyer identifier. Fill in Buyer Identifier on the Customer (its commercial "
+	             "registration or VAT number), then send again. If the goods left the UAE, amend the "
+	             "invoice with UAE VAT Zero so it goes as an export"),
 	 WHOLE, None),
 	(re.compile(r"unit code must be valid", re.I),
 	 lambda m: _("the e-invoice does not accept this UOM's unit code. Open the UOM and set its "
