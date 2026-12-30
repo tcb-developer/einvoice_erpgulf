@@ -11,6 +11,8 @@ Print formats call these through the jinja hook:
     {{ einvoice_party_lines(doc, "supplier") }}     Email / Registration lines under BILL FROM
     {{ einvoice_party_lines(doc, "buyer") }}        Registration lines under BILL TO
     {{ einvoice_line_vat(doc, row, value) }}        VAT% cell plus the line's e-invoice Tax Category
+    {{ einvoice_line_tax_type(doc, row) }}          Tax Type cell (Sales Invoice prints, 30 Dec 2026)
+    {{ einvoice_line_tax_rate(doc, row, value) }}   Tax Rate (%) cell, e.g. "5.00"
     {{ einvoice_vat_summary_html(doc) }}            VAT breakdown and e-invoice totals, under the items
     {{ einvoice_vat_summary_rows(doc, 5, 3) }}      the same as the last rows of the items table's tfoot,
                                                      lined up with its columns
@@ -628,6 +630,65 @@ def einvoice_line_vat(doc, row, value=0):
 	except Exception:
 		frappe.log_error(title="E-invoice print: line VAT")
 	return value
+
+
+# The Sales Invoice prints show the line's VAT in two columns, Tax Type and
+# Tax Rate (%), in place of the one VAT(%) cell (Finance, 30 Dec 2026).
+
+
+def _view_line(doc, row):
+	"""The e-invoice line of this item row, or None (no e-invoice yet)."""
+	view = einvoice_document_view(doc)
+	position = 0 if doc.doctype == "Journal Entry" else cint((row or {}).get("idx")) - 1
+	if view and 0 <= position < len(view.lines):
+		return view.lines[position]
+	return None
+
+
+def _fallback_codes(doc):
+	"""VAT category code of every item line as the e-invoice would send it,
+	for a print made before the e-invoice exists; none for a company without
+	e-invoicing. Worked out once per document per print."""
+	cache = getattr(frappe.local, "einvoice_print_line_codes", None)
+	if cache is None:
+		cache = frappe.local.einvoice_print_line_codes = {}
+	key = (doc.doctype, doc.name)
+	if key not in cache:
+		from einvoice_erpgulf.countries.ae.vat_category import line_vat_codes
+
+		applies = doc.doctype == "Sales Invoice" and _enabled(doc.get("company"))
+		cache[key] = line_vat_codes(doc) if applies else []
+	return cache[key]
+
+
+def einvoice_line_tax_type(doc, row):
+	"""The Tax Type cell: the line's VAT category name (e.g. "Standard rate"),
+	as on the e-invoice once it is sent, else as it would be sent; empty when
+	it cannot be worked out."""
+	try:
+		line = _view_line(doc, row)
+		if line:
+			code = line.code
+		else:
+			codes = _fallback_codes(doc)
+			position = cint((row or {}).get("idx")) - 1
+			code = codes[position] if 0 <= position < len(codes) else ""
+		return escape_html(TAX_CATEGORY_NAMES.get(code, code or ""))
+	except Exception:
+		frappe.log_error(title="E-invoice print: line tax type")
+		return ""
+
+
+def einvoice_line_tax_rate(doc, row, value=0):
+	"""The Tax Rate (%) cell, e.g. "5.00": the line's rate on the e-invoice
+	once it is sent, else the format's own value."""
+	try:
+		line = _view_line(doc, row)
+		if line:
+			value = line.percent
+	except Exception:
+		frappe.log_error(title="E-invoice print: line tax rate")
+	return "{0:.2f}".format(abs(flt(value)))
 
 
 def einvoice_vat_summary_html(doc):

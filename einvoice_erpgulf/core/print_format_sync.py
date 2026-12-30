@@ -21,6 +21,7 @@ from einvoice_erpgulf.patches import (
 	einvoice_print_formats_summary_block,
 	einvoice_print_formats_summary_in_items,
 	einvoice_print_formats_summary_terms,
+	einvoice_print_formats_tax_type_columns,
 	einvoice_print_formats_totals_in_items,
 )
 
@@ -34,6 +35,7 @@ SALES_INVOICE_STEPS = (
 	einvoice_print_formats_totals_in_items.updated_html,
 	einvoice_print_formats_summary_block.updated_html,
 	einvoice_print_formats_summary_terms.updated_html,
+	einvoice_print_formats_tax_type_columns.updated_html,
 )
 
 
