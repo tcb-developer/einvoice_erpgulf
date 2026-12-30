@@ -102,10 +102,7 @@ MESSAGE_RULES = (
 	             "or use 9900000098 if the customer is not on the network yet").format(m.group(1).rstrip(".")),
 	 WHOLE, None),
 	(re.compile(r"buyer identifier or vat identifier is mandatory", re.I),
-	 lambda m: _("the customer has no UAE TRN and this invoice is not an export, so the e-invoice "
-	             "needs a buyer identifier. Fill in Buyer Identifier on the Customer (its commercial "
-	             "registration or VAT number), then send again. If the goods left the UAE, amend the "
-	             "invoice with UAE VAT Zero so it goes as an export"),
+	 lambda m: _("Tax ID or Buyer Identifier is missing"),
 	 WHOLE, None),
 	(re.compile(r"unit code must be valid", re.I),
 	 lambda m: _("the e-invoice does not accept this UOM's unit code. Open the UOM and set its "
