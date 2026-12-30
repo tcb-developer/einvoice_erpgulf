@@ -194,7 +194,11 @@ def customer_identifier_missing(customer, endpoint_id, commercial=False):
       approved it without a licence and rejected it without a TRN (sandbox,
       01 Dec 2026).
     - 9900000098 and any other non-TIN endpoint: TRN and the trade licence
-      (type, number, authority), as in the MoF examples and ibr-101-ae.
+      (type, number, authority), as in the MoF examples and ibr-101-ae. A
+      customer with no TRN may have a Buyer Identifier instead (sent as
+      party_identification_id, IBT-046): ibr-135-ae needs the buyer
+      identifier or the VAT identifier; Marmin sandbox approved one without
+      a TRN on 30 Dec 2026 (INV-2026-13526, customer with only a TIN).
     - commercial=True (Commercial Invoice 480 / Commercial Credit Note 81):
       the trade licence for every customer, a TIN one too (ibr-136-ae;
       Marmin: "Buyer legal registration identifier is mandatory for out of
@@ -231,7 +235,15 @@ def customer_identifier_missing(customer, endpoint_id, commercial=False):
                 )
             )
     if not tin and not has_trn(customer.get("tax_id")):
-        missing.append(_("Tax ID (Tax tab): the customer's 15-digit TRN"))
+        if endpoint_id == DEEMED_SUPPLY_ENDPOINT_ID:
+            missing.append(_("Tax ID (Tax tab): the customer's 15-digit TRN"))
+        elif not (customer.get("custom_buyer_identifier") or "").strip():
+            missing.append(
+                _(
+                    "Tax ID (Tax tab): the customer's 15-digit TRN, or for a customer "
+                    "without a TRN its Buyer Identifier (e.g. its TIN)"
+                )
+            )
     return missing
 
 
