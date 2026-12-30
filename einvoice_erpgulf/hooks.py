@@ -231,6 +231,8 @@ doc_events = {
         "on_submit": "einvoice_erpgulf.core.send_purchase.generate_and_send_einvoice",
         "before_submit": "einvoice_erpgulf.core.validation.validate_accredited_service_provider",
         "before_cancel": "einvoice_erpgulf.core.validation.block_cancel_if_reported",
+        # No e-invoice fields on prints while Purchase Invoice e-invoicing is off.
+        "before_print": "einvoice_erpgulf.core.print_hide.hide_purchase_einvoice_fields_when_off",
     },
 }
 

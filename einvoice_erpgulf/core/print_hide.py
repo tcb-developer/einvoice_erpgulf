@@ -34,6 +34,20 @@ def hide_einvoice_fields_when_off(doc, method=None, print_settings=None):
 	company = doc.get("company")
 	if _has_einvoice(doc) or (company and frappe.get_cached_value("Company", company, ENABLED_FIELD)):
 		return
+	_hide_on_print(doc)
+
+
+def hide_purchase_einvoice_fields_when_off(doc, method=None, print_settings=None):
+	"""before_print on Purchase Invoice: its own Company switch (Send Purchase
+	Invoices for E-Invoicing, on top of the Company's e-invoicing)."""
+	from einvoice_erpgulf.core.validation import purchase_einvoicing_enabled
+
+	if _has_einvoice(doc) or purchase_einvoicing_enabled(doc.get("company")):
+		return
+	_hide_on_print(doc)
+
+
+def _hide_on_print(doc):
 	names = _einvoice_fieldnames(doc.doctype)
 	if not names:
 		return
