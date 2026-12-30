@@ -1410,6 +1410,12 @@ class MarminAdapter(BaseAdapter):
         if buyer_identifier:
             party["party_identification_id"] = buyer_identifier
 
+        # Buyer TIN (Marmin accounting_customer_party.tin) from the Customer's
+        # TIN field, for a buyer in the UAE.
+        tin = (customer_doc.get("custom_tin") or "").strip()
+        if tin and country_code == "AE":
+            party["tin"] = tin
+
         # A Commercial Invoice / Credit Note (480 / 81) to a buyer outside the
         # UAE carries the buyer's home-country commercial registration (CR) as
         # its legal registration: Marmin rejects it otherwise ("Buyer legal

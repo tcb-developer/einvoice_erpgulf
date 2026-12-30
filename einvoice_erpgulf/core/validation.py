@@ -184,6 +184,24 @@ def has_trn(tax_id):
     return len(digits) == 15 and digits.startswith("1")
 
 
+def validate_customer_tin(doc, method=None):
+    """Customer validate: the TIN (10 digits starting with 1) must agree with
+    the first 10 digits of the TRN and with a Peppol ID that is a TIN."""
+    tin = "".join((doc.get("custom_tin") or "").split())
+    if doc.get("custom_tin") is not None:
+        doc.custom_tin = tin
+    if not tin:
+        return
+    if not is_tin_endpoint(tin):
+        frappe.throw(_("TIN must be 10 digits starting with 1."), title=_("Invalid TIN"))
+    trn = "".join(c for c in (doc.get("tax_id") or "") if c.isdigit())
+    if has_trn(trn) and trn[:10] != tin:
+        frappe.throw(_("TIN must match the first 10 digits of Tax ID."), title=_("Invalid TIN"))
+    peppol = _endpoint_digits(doc.get("custom_peppol_id"))
+    if is_tin_endpoint(peppol) and peppol != tin:
+        frappe.throw(_("TIN must match the PEPPOL ID."), title=_("Invalid TIN"))
+
+
 def customer_identifier_missing(customer, endpoint_id, commercial=False):
     """Buyer identifiers a UAE customer still lacks, as labels for the
     pop-up; [] when nothing is missing or no check applies (Peppol ID empty,

@@ -169,6 +169,10 @@ standard_queries = {
 }
 
 doc_events = {
+    # TIN on Customer: 10 digits starting with 1, same as its TRN / Peppol ID.
+    "Customer": {
+        "validate": "einvoice_erpgulf.core.validation.validate_customer_tin",
+    },
     "Company": {
         "validate": [
             "einvoice_erpgulf.core.validation.validate_company_provider",
