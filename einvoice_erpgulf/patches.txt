@@ -19,3 +19,4 @@ einvoice_erpgulf.patches.einvoice_start_date_default
 einvoice_erpgulf.patches.einvoice_status_indexes
 einvoice_erpgulf.patches.einvoice_print_formats_tax_type_columns
 einvoice_erpgulf.patches.einvoice_free_zone_settings
+einvoice_erpgulf.patches.einvoice_print_formats_row_vat

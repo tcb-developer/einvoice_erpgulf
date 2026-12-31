@@ -676,16 +676,66 @@ def einvoice_line_tax_type(doc, row):
 		return ""
 
 
+def _row_tax_rate(doc, row):
+	"""VAT rate (%) of one item row from its own Item Tax Template: for each
+	"On Net Total" tax of the document, the template's rate for that account,
+	else the tax's own rate (as ERPNext charges it). None for a row that is
+	not an item row (e.g. a format's grouped line) or for a company outside
+	the UAE (its prints keep their own values).
+
+	The row's own tax_rate / tax_amount are not used: ERPNext's UAE regional
+	code fills them per item code, so an item on two rows with different
+	templates (e.g. VAT 5% and VAT RCM) gets one rate on both (CN-2026-07343,
+	31 Dec 2026)."""
+	if not row or row.get("net_amount") is None or not hasattr(doc, "get"):
+		return None
+	if frappe.get_cached_value("Company", doc.get("company"), "country") != "United Arab Emirates":
+		return None
+	try:
+		item_rates = json.loads(row.get("item_tax_rate") or "{}") or {}
+	except (TypeError, ValueError):
+		item_rates = {}
+	rate = 0.0
+	for tax in doc.get("taxes") or []:
+		if tax.get("charge_type") != "On Net Total":
+			continue
+		rate += flt(item_rates.get(tax.get("account_head"), tax.get("rate")))
+	return rate
+
+
 def einvoice_line_tax_rate(doc, row, value=0):
 	"""The Tax Rate (%) cell, e.g. "5.00": the line's rate on the e-invoice
-	once it is sent, else the format's own value."""
+	once it is sent, else the rate of the row's own Item Tax Template, else
+	the format's own value."""
 	try:
 		line = _view_line(doc, row)
 		if line:
 			value = line.percent
+		else:
+			rate = _row_tax_rate(doc, row)
+			if rate is not None:
+				value = rate
 	except Exception:
 		frappe.log_error(title="E-invoice print: line tax rate")
 	return "{0:.2f}".format(abs(flt(value)))
+
+
+def einvoice_line_vat_amount(doc, row, value=0):
+	"""The VAT Amount of one item row: its net amount at the line's rate (the
+	e-invoice line's once it is sent, else the row's own Item Tax Template),
+	with the row's sign; the format's own value for a row that is not an
+	item row."""
+	try:
+		if not row or row.get("net_amount") is None:
+			return flt(value)
+		line = _view_line(doc, row)
+		rate = line.percent if line else _row_tax_rate(doc, row)
+		if rate is None:
+			return flt(value)
+		return flt(flt(row.get("net_amount")) * flt(rate) / 100, 2)
+	except Exception:
+		frappe.log_error(title="E-invoice print: line VAT amount")
+		return flt(value)
 
 
 def einvoice_vat_summary_html(doc):

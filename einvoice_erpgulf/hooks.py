@@ -110,6 +110,7 @@ jinja = {
         "einvoice_erpgulf.countries.ae.print_details.einvoice_line_vat",
         "einvoice_erpgulf.countries.ae.print_details.einvoice_line_tax_type",
         "einvoice_erpgulf.countries.ae.print_details.einvoice_line_tax_rate",
+        "einvoice_erpgulf.countries.ae.print_details.einvoice_line_vat_amount",
         "einvoice_erpgulf.countries.ae.print_details.einvoice_vat_summary_html",
         "einvoice_erpgulf.countries.ae.print_details.einvoice_vat_summary_rows",
         "einvoice_erpgulf.countries.ae.print_details.einvoice_totals",

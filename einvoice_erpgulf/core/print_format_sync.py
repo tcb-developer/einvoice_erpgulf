@@ -18,6 +18,7 @@ from einvoice_erpgulf.patches import (
 	einvoice_print_formats,
 	einvoice_print_formats_address_spacing,
 	einvoice_print_formats_marmin_fields,
+	einvoice_print_formats_row_vat,
 	einvoice_print_formats_summary_block,
 	einvoice_print_formats_summary_in_items,
 	einvoice_print_formats_summary_terms,
@@ -36,6 +37,7 @@ SALES_INVOICE_STEPS = (
 	einvoice_print_formats_summary_block.updated_html,
 	einvoice_print_formats_summary_terms.updated_html,
 	einvoice_print_formats_tax_type_columns.updated_html,
+	einvoice_print_formats_row_vat.updated_html,
 )
 
 
