@@ -290,9 +290,11 @@ def customer_identifier_missing(customer, endpoint_id, commercial=False):
       customer with no TRN may have a Buyer Identifier instead (sent as
       party_identification_id, IBT-046): ibr-135-ae needs the buyer
       identifier or the VAT identifier; Marmin sandbox approved one without
-      a TRN on 30 Dec 2026 (foreign buyer, CR / VAT number). Which value a
-      UAE buyer without a TRN should send is not confirmed by Marmin yet, so
-      the message names no example.
+      a TRN on 30 Dec 2026 (foreign buyer, CR / VAT number). A valid TIN in
+      the Customer's TIN field counts too: Marmin sends it as the buyer tax
+      identifier (PartyTaxScheme CompanyID, TaxScheme TIN), which satisfies
+      ibr-135-ae (sandbox 31 Dec 2026, approved). Only UAE customers reach
+      this check, and only they have the tin sent.
     - commercial=True (Commercial Invoice 480 / Commercial Credit Note 81):
       the trade licence for every customer, a TIN one too (ibr-136-ae;
       Marmin: "Buyer legal registration identifier is mandatory for out of
@@ -322,8 +324,11 @@ def customer_identifier_missing(customer, endpoint_id, commercial=False):
     if not tin and not has_trn(customer.get("tax_id")):
         if endpoint_id == DEEMED_SUPPLY_ENDPOINT_ID:
             missing.append(_("Tax ID"))
-        elif not (customer.get("custom_buyer_identifier") or "").strip():
-            missing.append(_("Tax ID or Buyer Identifier"))
+        elif not (
+            (customer.get("custom_buyer_identifier") or "").strip()
+            or is_tin_endpoint(customer.get("custom_tin"))
+        ):
+            missing.append(_("Tax ID, TIN or Buyer Identifier"))
     return missing
 
 
