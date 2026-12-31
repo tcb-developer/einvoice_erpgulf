@@ -66,7 +66,7 @@ def get_failed_invoices():
 	)
 	rows = frappe.db.sql(
 		f"""
-		select name, company, customer, customer_name, posting_date, grand_total, currency, is_return,
+		select name, company, customer, customer_name, posting_date, grand_total, currency, is_return, custom_document_id,
 			custom_einvoice_status, custom_reporting_status, custom_einvoice_send_attempts,
 			custom_einvoice_next_retry, custom_submit_response, custom_document_status_response,
 			modified
@@ -88,6 +88,12 @@ def get_failed_invoices():
 		},
 		as_dict=True,
 	)
+	# B2C customers get no e-invoice: an unsent one is not a failure.
+	from einvoice_erpgulf.core.submit_sales import _has_document_id
+	from einvoice_erpgulf.core.validation import b2c_customers
+
+	b2c = set(b2c_customers())
+	rows = [r for r in rows if not (r.customer in b2c and not _has_document_id(r.custom_document_id))]
 	for row in rows:
 		row.rejected = (row.custom_reporting_status or "").lower() in REJECTED_STATUSES
 		row.stuck = not row.rejected and row.custom_einvoice_status == "Queued"

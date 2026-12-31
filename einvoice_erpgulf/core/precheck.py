@@ -126,6 +126,11 @@ def einvoice_problems(doc, dry_run=True):
 	if not company or not company.custom_einvoice_enabled:
 		return []
 
+	from einvoice_erpgulf.core.validation import is_b2c_customer
+
+	if is_b2c_customer(doc.get("customer")):
+		return []  # B2C customer: no e-invoice, nothing to check
+
 	from einvoice_erpgulf.core.provider_settings import get_active_provider_settings
 	from einvoice_erpgulf.core.registry import assert_provider_registered, get_adapter, get_profile_for_country
 	from einvoice_erpgulf.core.validation import document_customer_problems, validate_payment_means

@@ -33,9 +33,30 @@ function einv_je_refresh(frm) {
         apply(false);
         return;
     }
-    einvoice_ui_labels(frm.doc.company).then((labels) =>
-        apply(labels.country === "AE" && labels.einvoice_enabled)
+    einvoice_ui_labels(frm.doc.company).then((labels) => {
+        if (!(labels.country === "AE" && labels.einvoice_enabled)) {
+            apply(false);
+            return;
+        }
+        // A B2C customer gets no e-invoice (journal_entry.is_b2c_entry).
+        const customer = einv_je_single_customer(frm);
+        if (!customer) {
+            apply(true);
+            return;
+        }
+        frappe.db
+            .get_value("Customer", customer, "custom_is_b2c_customer")
+            .then((r) => apply(!cint((r.message || {}).custom_is_b2c_customer)));
+    });
+}
+
+function einv_je_single_customer(frm) {
+    const customers = new Set(
+        (frm.doc.accounts || [])
+            .filter((row) => row.party_type === "Customer" && row.party)
+            .map((row) => row.party)
     );
+    return customers.size === 1 ? [...customers][0] : null;
 }
 
 function einv_je_buttons(frm, on) {
@@ -346,7 +367,10 @@ frappe.ui.form.on("Journal Entry", {
 frappe.ui.form.on("Journal Entry Account", {
     debit_in_account_currency: (frm) => einv_je_is_credit_note(frm) && einv_je_preview(frm),
     credit_in_account_currency: (frm) => einv_je_is_credit_note(frm) && einv_je_preview(frm),
-    party: (frm) => einv_je_is_credit_note(frm) && einv_je_preview(frm),
+    party: (frm) => {
+        if (!einv_je_is_credit_note(frm)) return;
+        einv_je_refresh(frm);
+    },
     account: async (frm) => {
         if (!einv_je_is_credit_note(frm)) return;
         await einv_je_item_from_ledger(frm);

@@ -362,6 +362,26 @@ def is_commercial_document(doc):
     return is_commercial_invoice(doc)
 
 
+B2C_FIELD = "custom_is_b2c_customer"
+
+
+def is_b2c_customer(customer):
+    """Customer has Is B2C Customer ticked: sales to it are not e-invoiced.
+    UAE Electronic Invoicing Guidelines 6.2: supplies to natural persons not
+    in business are out of scope, with no obligation to issue an Electronic
+    Invoice (Newcom, 31 Dec 2026, INV-2026-13563 CASH CUSTOMER)."""
+    if not customer or not frappe.get_meta("Customer").has_field(B2C_FIELD):
+        return False
+    return bool(frappe.db.get_value("Customer", customer, B2C_FIELD))
+
+
+def b2c_customers():
+    """Names of the customers with Is B2C Customer ticked."""
+    if not frappe.get_meta("Customer").has_field(B2C_FIELD):
+        return []
+    return frappe.get_all("Customer", filters={B2C_FIELD: 1}, pluck="name")
+
+
 def customer_einvoice_problems(customer, address_name=None, export=False, commercial=False):
     """What a customer still needs before its e-invoice can be sent, as a
     list of (doctype, name, [missing labels]). Empty when nothing is missing.
@@ -370,6 +390,8 @@ def customer_einvoice_problems(customer, address_name=None, export=False, commer
     Peppol ID: the e-invoice uses Marmin's export endpoint 0235:9900000099."""
     from einvoice_erpgulf.countries.ae.profile import emirate_code
 
+    if is_b2c_customer(customer):
+        return []  # no e-invoice for a B2C customer
     problems = []
     peppol_id = (frappe.db.get_value("Customer", customer, "custom_peppol_id") or "").strip()
     if not export and not peppol_id:

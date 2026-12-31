@@ -108,6 +108,20 @@ def retry_allowed(posting_date):
     return not start or (posting_date and getdate(posting_date) >= start)
 
 
+def is_b2c_invoice(doc):
+    """Invoice of a customer with Is B2C Customer ticked: never e-invoiced
+    (core/validation.is_b2c_customer)."""
+    from einvoice_erpgulf.core.validation import is_b2c_customer
+
+    return is_b2c_customer(doc.get("customer"))
+
+
+def _b2c_message(doc):
+    return _("Customer {0} is a B2C customer, so no e-invoice is created for this invoice.").format(
+        frappe.bold(doc.get("customer_name") or doc.get("customer"))
+    )
+
+
 def entered_einvoicing(doc):
     """True when this invoice was ever queued or sent for e-invoicing.
 
@@ -380,6 +394,16 @@ def _send_einvoice(invoice_name, interactive, anyway=False):
             )
         return {"result": "already_sent", "document_id": doc.custom_document_id}
 
+    if is_b2c_invoice(doc):
+        values = {"custom_einvoice_next_retry": None}
+        if doc.get(STATUS_FIELD) == STATUS_QUEUED:
+            values[STATUS_FIELD] = STATUS_NOT_SUBMITTED
+        doc.db_set(values, update_modified=False)
+        frappe.db.commit()  # nosemgrep: frappe-manual-commit
+        if interactive:
+            frappe.msgprint(_b2c_message(doc), title=_("E-Invoice"))
+        return {"result": "b2c"}
+
     if not anyway and not entered_einvoicing(doc):
         if interactive:
             frappe.msgprint(_never_entered_message(doc.name), title=_("E-Invoice"), indicator="orange")
@@ -443,6 +467,9 @@ def generate_and_send_einvoice(doc: Union[Document, str], method: Optional[str] 
         return  # e-invoicing is switched off for this company
 
     if method == "on_submit":
+        if is_b2c_invoice(doc):
+            frappe.msgprint(_b2c_message(doc), alert=True, indicator="blue")
+            return {"result": "b2c"}
         queue_einvoice_send(doc)
         return {"result": "queued"}
 

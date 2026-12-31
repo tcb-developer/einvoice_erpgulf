@@ -58,9 +58,20 @@ def eligible(doc):
 		and doc.docstatus == 1
 		and doc.meta.has_field(COUNT_FIELD)
 		and _applies(doc)
+		and not _is_b2c(doc)
 		and _has_document_id(doc)
 		and is_rejected(doc)
 	)
+
+
+def _is_b2c(doc):
+	"""B2C customers get no e-invoice, so nothing is resent for them (a
+	Credit Note entry is already left out by journal_entry.applies)."""
+	if doc.doctype != "Sales Invoice":
+		return False
+	from einvoice_erpgulf.core.submit_sales import is_b2c_invoice
+
+	return is_b2c_invoice(doc)
 
 
 def _get_doc(doctype, name):

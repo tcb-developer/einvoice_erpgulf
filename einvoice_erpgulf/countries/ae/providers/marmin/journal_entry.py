@@ -58,8 +58,20 @@ def einvoicing_enabled(company):
 
 def applies(doc):
     """Credit Note entry, on a site with the fields, for a company with
-    e-invoicing switched on."""
-    return _has_fields(doc) and is_credit_note_entry(doc) and einvoicing_enabled(doc.company)
+    e-invoicing switched on, whose customer is not a B2C customer."""
+    return (
+        _has_fields(doc)
+        and is_credit_note_entry(doc)
+        and einvoicing_enabled(doc.company)
+        and not is_b2c_entry(doc)
+    )
+
+
+def is_b2c_entry(doc):
+    """The entry's one customer has Is B2C Customer ticked: no e-invoice."""
+    from einvoice_erpgulf.core.validation import is_b2c_customer
+
+    return is_b2c_customer(_single_customer(doc))
 
 
 def has_document_id(doc):
