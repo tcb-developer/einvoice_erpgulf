@@ -184,6 +184,8 @@ doc_events = {
         ],
     },
     "Sales Invoice": {
+        # An amendment is a new e-invoice: no copied Document ID / statuses.
+        "before_insert": "einvoice_erpgulf.core.amend.clear_einvoice_result_on_amend",
         # A new invoice without Transaction Types takes the customer's.
         "before_validate": [
             "einvoice_erpgulf.countries.ae.transaction_types.apply_customer_transaction_types",
@@ -222,6 +224,7 @@ doc_events = {
     },
     # Credit Note Journal Entry -> stand-alone credit note e-invoice (UAE, Marmin)
     "Journal Entry": {
+        "before_insert": "einvoice_erpgulf.core.amend.clear_einvoice_result_on_amend",
         "validate": "einvoice_erpgulf.countries.ae.providers.marmin.journal_entry.validate",
         "before_submit": [
             # VAT Category must agree with the VAT line (S <-> a VAT line).
