@@ -481,18 +481,7 @@ def _send(name, interactive):
         return {"result": "failed", "message": "vat_mismatch"}
 
     try:
-        from einvoice_erpgulf.core.provider_settings import get_active_provider_settings
-        from einvoice_erpgulf.core.registry import get_adapter
-
-        settings = get_active_provider_settings(doc.company)
-        adapter = get_adapter(settings)
-        if not hasattr(adapter, "_submit_credit_note"):
-            frappe.throw(_("The e-invoice provider of {0} cannot send credit notes.").format(doc.company))
-        credit_note = build_credit_note(doc)
-        # Keep the outgoing JSON on the Journal Entry, not on the unsaved credit note.
-        base_save = adapter.save_outgoing_payload
-        adapter.save_outgoing_payload = lambda _cn, payload: base_save(doc, payload)
-        status_code, response_data = adapter.submit_invoice("Sales Invoice", credit_note)
+        adapter, status_code, response_data = post_credit_note(doc)
     except Exception as e:
         frappe.db.rollback()
         frappe.log_error(frappe.get_traceback(), f"E-Invoice Journal Entry Error - {name}")
@@ -523,6 +512,25 @@ def _send(name, interactive):
             indicator="red",
         )
     return {"result": "failed", "message": response_text}
+
+
+def post_credit_note(doc):
+    """Build the credit note for this entry and POST it to the provider:
+    (adapter, status code, response). Also used by Fix and Resubmit
+    (core/resubmit.py)."""
+    from einvoice_erpgulf.core.provider_settings import get_active_provider_settings
+    from einvoice_erpgulf.core.registry import get_adapter
+
+    settings = get_active_provider_settings(doc.company)
+    adapter = get_adapter(settings)
+    if not hasattr(adapter, "_submit_credit_note"):
+        frappe.throw(_("The e-invoice provider of {0} cannot send credit notes.").format(doc.company))
+    credit_note = build_credit_note(doc)
+    # Keep the outgoing JSON on the Journal Entry, not on the unsaved credit note.
+    base_save = adapter.save_outgoing_payload
+    adapter.save_outgoing_payload = lambda _cn, payload: base_save(doc, payload)
+    status_code, response_data = adapter.submit_invoice("Sales Invoice", credit_note)
+    return adapter, status_code, response_data
 
 
 def _response_text(response_data):

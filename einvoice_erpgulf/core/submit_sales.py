@@ -353,14 +353,16 @@ def _send_einvoice(invoice_name, interactive, anyway=False):
         from einvoice_erpgulf.core.status_sync import EINVOICE_STATUS_REJECTED
 
         if doc.get(STATUS_FIELD) == EINVOICE_STATUS_REJECTED:
-            # Rejected after it was sent: it stays Rejected. The way forward
-            # is Cancel and Amend (decision 22 Dec 2026).
+            # Rejected after it was sent: it stays Rejected here. Wrong buyer
+            # details: Fix and Resubmit (core/resubmit.py, 31 Dec 2026), same
+            # number. Wrong invoice: Cancel and Amend.
             if interactive:
                 frappe.msgprint(
                     _(
                         "The e-invoice for this invoice (Document ID {0}) was rejected by the "
-                        "e-invoicing network and cannot be sent again. Cancel this invoice and "
-                        "use Amend to issue it again."
+                        "e-invoicing network. If the customer's details were wrong, correct them "
+                        "on the Customer and use E-Invoice > Fix and Resubmit. If the invoice itself "
+                        "is wrong, cancel it and use Amend."
                     ).format(doc.custom_document_id),
                     title=_("E-Invoice"),
                     indicator="orange",

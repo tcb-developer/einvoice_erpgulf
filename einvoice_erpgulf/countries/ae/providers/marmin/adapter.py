@@ -440,6 +440,64 @@ class MarminAdapter(BaseAdapter):
 
         return result
 
+    def _get_document(self, resource, document_id):
+        """GET /api/{resource}/{id}: (http status, body dict or None)."""
+        url = f"{self.get_base_url()}/api/{resource}/{document_id}"
+        response = requests.get(url, headers=self.get_auth_headers(), timeout=MARMIN_HTTP_TIMEOUT)
+        try:
+            body = response.json()
+        except Exception:
+            body = None
+        return response.status_code, body if isinstance(body, dict) else None
+
+    @staticmethod
+    def _live_state(document_id, body):
+        peppol = (body.get("meta_info") or {}).get("peppol_status") or {}
+        return {
+            "id": body.get("id") or document_id,
+            "document_status": body.get("document_status"),
+            "overall_status": peppol.get("overall_status"),
+            "participant_status": peppol.get("participant_status"),
+            "fta_status": peppol.get("fta_status"),
+        }
+
+    def get_live_state(self, doc, document_number=None):
+        """Marmin's current e-invoice for this document: the ACTIVE document
+        for its number, with document_status and Peppol overall_status.
+        When the stored Document ID is OBSOLETE (sent again outside ERPNext),
+        the ACTIVE one is looked up by document number. None when Marmin
+        has no readable document."""
+        resource = self._document_resource_path(doc)
+        document_id = (doc.get("custom_document_id") or "").strip()
+        if document_id:
+            status_code, body = self._get_document(resource, document_id)
+            if status_code == 200 and body:
+                state = self._live_state(document_id, body)
+                if (state["document_status"] or "").upper() != "OBSOLETE":
+                    return state
+
+        url = f"{self.get_base_url()}/api/{resource}"
+        response = requests.get(
+            url,
+            headers=self.get_auth_headers(),
+            params={"document_number": document_number or doc.name, "size": 50},
+            timeout=MARMIN_HTTP_TIMEOUT,
+        )
+        try:
+            items = (response.json() or {}).get("content") or []
+        except Exception:
+            items = []
+        for item in items:
+            item_id = item.get("id")
+            if not item_id or item.get("document_number") != (document_number or doc.name):
+                continue
+            status_code, body = self._get_document(resource, item_id)
+            if status_code == 200 and body:
+                state = self._live_state(item_id, body)
+                if (state["document_status"] or "").upper() != "OBSOLETE":
+                    return state
+        return None
+
     def fetch_peppol_status(self, resource, document_id):
         """API 6 (GET /api/{resource}/{id}): Marmin's own verdict,
         meta_info.peppol_status = {overall_status, fta_status,

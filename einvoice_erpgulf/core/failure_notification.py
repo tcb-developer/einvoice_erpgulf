@@ -47,7 +47,7 @@ REJECTED_NO_REASON = "Rejected on the e-invoicing network. Open the invoice and 
 BUYER_NOT_REACHED = (
 	"The customer's e-invoicing address could not receive this invoice, so the e-invoicing provider "
 	"rejected it and withdrew the tax data from the FTA. Ask the customer to enable invoice receiving "
-	"with their e-invoicing provider, then cancel this invoice and use Amend to issue it again."
+	"with their e-invoicing provider, then use E-Invoice > Fix and Resubmit on this invoice."
 )
 STUCK_REASON = (
 	"Waiting to be sent for more than 1 hour. The background jobs that send e-invoices may be stopped: "

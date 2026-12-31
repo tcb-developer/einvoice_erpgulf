@@ -29,6 +29,8 @@ RESULT_FIELDS = (
 	"custom_einvoice_send_attempts",
 	"custom_einvoice_next_retry",
 	"custom_einvoice_exclude_failure_email",
+	"custom_einvoice_resubmit_count",
+	"custom_einvoice_previous_document_ids",
 )
 DOCTYPES = ("Sales Invoice", "Journal Entry")
 

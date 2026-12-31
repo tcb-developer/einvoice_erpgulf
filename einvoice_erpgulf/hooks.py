@@ -127,6 +127,7 @@ jinja = {
 doctype_js = {
     "Sales Invoice": [
         "public/js/einvoice_common.js",
+        "public/js/einvoice_resubmit.js",
         "public/js/sales_invoice.js",
         "public/js/transaction_type_code.js",
         "public/js/payment_means.js",
@@ -145,6 +146,7 @@ doctype_js = {
     "Address": "public/js/oman_fields.js",
     "Journal Entry": [
         "public/js/einvoice_common.js",
+        "public/js/einvoice_resubmit.js",
         "public/js/journal_entry_einvoice.js",
     ],
     "Item Tax Template": "public/js/oman_fields.js",

@@ -13,6 +13,7 @@ frappe.ui.form.on("Sales Invoice", {
                 return;
             }
             add_send_invoice_button(frm);
+            einvoice_add_resubmit_button(frm);
             add_send_anyway_button(frm, labels);
             add_failure_email_button(frm);
         });
@@ -36,7 +37,8 @@ function add_send_invoice_button(frm) {
     if (!einvoice_entered(frm.doc)) {
         return;
     }
-    // Rejected after it was sent: Cancel and Amend, never sent again.
+    // Rejected after it was sent: never sent again from here; Fix and
+    // Resubmit (einvoice_resubmit.js) or Cancel and Amend.
     if (frm.doc.custom_einvoice_status === "Rejected") {
         return;
     }

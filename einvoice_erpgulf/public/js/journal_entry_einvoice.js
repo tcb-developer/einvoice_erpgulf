@@ -43,6 +43,7 @@ function einv_je_buttons(frm, on) {
     frm.remove_custom_button(__("Create E-Invoice"), group);
     frm.remove_custom_button(__("Get Status"), group);
     frm.remove_custom_button(__("PDF"), group);
+    frm.remove_custom_button(__("Fix and Resubmit"), group);
     if (!on || frm.doc.docstatus !== 1) {
         return;
     }
@@ -70,6 +71,7 @@ function einv_je_buttons(frm, on) {
         }
         return;
     }
+    einvoice_add_resubmit_button(frm);
     const reporting = (frm.doc.custom_reporting_status || "").toLowerCase();
     if (!["reported", "delivered", "rejected"].includes(reporting)) {
         frm.add_custom_button(

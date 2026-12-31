@@ -225,7 +225,7 @@ SHORT_REASONS = (
 	(
 		("could not receive this invoice",),
 		"Customer cannot receive e-invoices",
-		"Their e-invoicing inbox is not active. Ask them to enable it, then amend the invoice.",
+		"Their e-invoicing inbox is not active. Ask them to enable it, then use E-Invoice > Fix and Resubmit.",
 		CUSTOMER,
 	),
 	(
