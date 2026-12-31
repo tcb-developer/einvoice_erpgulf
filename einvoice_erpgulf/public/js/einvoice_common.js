@@ -68,6 +68,14 @@ function einvoice_toggle_fields(frm, active) {
             if (!field || !field.df) {
                 return;
             }
+            // Never hide this app's Section / Column Breaks: a standard field
+            // placed after one of them (by the site's own field order) would
+            // disappear with it, as Supplier and Posting Date did on Purchase
+            // Invoice (31 Dec 2026). A section left with no visible field is
+            // hidden by the form itself.
+            if (["Section Break", "Column Break"].includes(field.df.fieldtype)) {
+                return;
+            }
             if (!(fieldname in original)) {
                 original[fieldname] = cint(field.df.hidden);
             }
