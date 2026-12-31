@@ -30,6 +30,7 @@ FIELD_LABELS = (
 	("tax_category.percent", "VAT rate"),
 	("tax_category.tax_exemption_reason_code", "VAT exemption reason"),
 	("party_tax_scheme.company_id", "TRN"),
+	("party_identification_scheme_id", "Buyer Identifier Scheme"),
 	("party_identification_id", "Buyer Identifier"),
 	("party_legal_entity.company_id", "Trade licence / legal registration number"),
 	("party_legal_entity.registration_name", "Legal name"),

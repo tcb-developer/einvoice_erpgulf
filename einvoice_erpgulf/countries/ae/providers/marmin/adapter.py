@@ -1406,9 +1406,18 @@ class MarminAdapter(BaseAdapter):
         # not an export when the Peppol ID is not a TIN (e.g. a buyer abroad
         # billed with 9900000098). Marmin takes it as party_identification_id
         # without a scheme id (sandbox 30 Dec 2026: approved end to end).
-        buyer_identifier = (customer_doc.get("custom_buyer_identifier") or "").strip()
+        # Buyer Identifier Scheme (an ICD code, e.g. 0235 for a UAE TIN) goes
+        # as party_identification_scheme_id and the identifier without the
+        # scheme prefix (Marmin, 31 Dec 2026).
+        from einvoice_erpgulf.core.validation import split_buyer_identifier
+
+        buyer_identifier, scheme_id, _prefix = split_buyer_identifier(
+            customer_doc.get("custom_buyer_identifier"), customer_doc.get("custom_buyer_identifier_scheme")
+        )
         if buyer_identifier:
             party["party_identification_id"] = buyer_identifier
+            if scheme_id:
+                party["party_identification_scheme_id"] = scheme_id
 
         # Buyer TIN (Marmin accounting_customer_party.tin) from the Customer's
         # TIN field, for a buyer in the UAE.

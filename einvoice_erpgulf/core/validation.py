@@ -202,6 +202,80 @@ def validate_customer_tin(doc, method=None):
         frappe.throw(_("TIN must match the PEPPOL ID."), title=_("Invalid TIN"))
 
 
+def split_buyer_identifier(value, scheme=None):
+    """(identifier, scheme code, prefix) for a Buyer Identifier and its
+    Buyer Identifier Scheme. Marmin wants the identifier without the scheme
+    (31 Dec 2026): '0235:1050181849' -> ('1050181849', '0235', '0235'). A
+    prefix that is not an ICD code is left in the identifier."""
+    from einvoice_erpgulf.countries.ae.icd_schemes import scheme_code
+
+    value = (value or "").strip()
+    code = scheme_code(scheme)
+    prefix = None
+    head, sep, rest = value.partition(":")
+    if sep and scheme_code(head.strip()) and head.strip() == head.strip()[:4] and rest.strip():
+        prefix = head.strip()
+        value = rest.strip()
+        code = code or prefix
+    return value, code, prefix
+
+
+def validate_customer_buyer_identifier(doc, method=None):
+    """Customer validate: Buyer Identifier holds the identifier only and its
+    scheme goes in Buyer Identifier Scheme (an ICD code)."""
+    from einvoice_erpgulf.countries.ae.icd_schemes import scheme_code, scheme_label
+
+    scheme = (doc.get("custom_buyer_identifier_scheme") or "").strip()
+    if scheme and not scheme_code(scheme):
+        frappe.throw(_("Buyer Identifier Scheme is not valid."), title=_("Invalid Buyer Identifier"))
+    value, code, prefix = split_buyer_identifier(doc.get("custom_buyer_identifier"), scheme)
+    if prefix and scheme and prefix != scheme_code(scheme):
+        frappe.throw(
+            _("Buyer Identifier Scheme does not match the Buyer Identifier."),
+            title=_("Invalid Buyer Identifier"),
+        )
+    if doc.get("custom_buyer_identifier") is not None:
+        doc.custom_buyer_identifier = value
+    if code:
+        doc.custom_buyer_identifier_scheme = scheme_label(code)
+    if code and not value:
+        frappe.throw(_("Buyer Identifier is missing."), title=_("Invalid Buyer Identifier"))
+    if code == "0235" and not is_tin_endpoint(value):
+        frappe.throw(
+            _("Buyer Identifier must be 10 digits starting with 1 for scheme 0235."),
+            title=_("Invalid Buyer Identifier"),
+        )
+
+
+def split_buyer_identifier_prefixes():
+    """after_migrate: move a scheme prefix typed into Buyer Identifier
+    ('0235:1050181849') into Buyer Identifier Scheme. Idempotent."""
+    from einvoice_erpgulf.countries.ae.icd_schemes import scheme_label
+
+    if not frappe.db.has_column("Customer", "custom_buyer_identifier_scheme"):
+        return 0
+    rows = frappe.get_all(
+        "Customer",
+        filters={"custom_buyer_identifier": ["like", "%:%"]},
+        fields=["name", "custom_buyer_identifier", "custom_buyer_identifier_scheme"],
+    )
+    fixed = 0
+    for row in rows:
+        value, code, prefix = split_buyer_identifier(
+            row.custom_buyer_identifier, row.custom_buyer_identifier_scheme
+        )
+        if not prefix or code != prefix:
+            continue
+        frappe.db.set_value(
+            "Customer",
+            row.name,
+            {"custom_buyer_identifier": value, "custom_buyer_identifier_scheme": scheme_label(code)},
+            update_modified=False,
+        )
+        fixed += 1
+    return fixed
+
+
 def customer_identifier_missing(customer, endpoint_id, commercial=False):
     """Buyer identifiers a UAE customer still lacks, as labels for the
     pop-up; [] when nothing is missing or no check applies (Peppol ID empty,

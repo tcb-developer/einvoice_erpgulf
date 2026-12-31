@@ -170,8 +170,12 @@ standard_queries = {
 
 doc_events = {
     # TIN on Customer: 10 digits starting with 1, same as its TRN / Peppol ID.
+    # Buyer Identifier: scheme prefix split off into Buyer Identifier Scheme.
     "Customer": {
-        "validate": "einvoice_erpgulf.core.validation.validate_customer_tin",
+        "validate": [
+            "einvoice_erpgulf.core.validation.validate_customer_tin",
+            "einvoice_erpgulf.core.validation.validate_customer_buyer_identifier",
+        ],
     },
     "Company": {
         "validate": [

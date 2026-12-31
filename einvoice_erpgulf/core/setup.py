@@ -65,6 +65,10 @@ def install_country_fields():
 
 def after_migrate():
 	sync_country_fields()
+	from einvoice_erpgulf.core.validation import split_buyer_identifier_prefixes
+
+	# Buyer Identifier '0235:1050181849' -> scheme 0235 + 1050181849.
+	split_buyer_identifier_prefixes()
 	sync_provider_options()
 	from einvoice_erpgulf.countries.ae.transaction_types import ensure_transaction_types
 
